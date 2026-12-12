@@ -7,6 +7,7 @@ import (
 	"github.com/smallnest/pigo/desktop/sidecar/internal/protocol"
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/provider"
+	"github.com/smallnest/pigo/internal/providercfg"
 )
 
 // buildProvider turns one desktop provider row into a pigo provider and model.
@@ -23,9 +24,9 @@ func buildProvider(cfg protocol.ProviderConfig) (provider.Provider, provider.Mod
 	if cfg.ModelConfig != nil {
 		meta = cfg.ModelConfig
 	}
-	baseURL := providerBaseURL(cfg)
+	baseURL := cfg.EffectiveBaseURL()
 
-	style := resolveAPIStyle(cfg.APIStyle, meta)
+	style := providercfg.ResolveAPIStyle(cfg.APIStyle, meta)
 	model := provider.Model{
 		Provider:         cfg.ID,
 		ID:               modelID,
@@ -70,25 +71,14 @@ func buildProvider(cfg protocol.ProviderConfig) (provider.Provider, provider.Mod
 	}
 }
 
+// resolveAPIStyle and providerBaseURL are the sidecar's names for the shared
+// providercfg rules; they delegate so the normalization exists once (audit R6).
 func resolveAPIStyle(style string, meta *protocol.ModelConfig) string {
-	values := []string{style}
-	if meta != nil {
-		values = append(values, meta.API)
-	}
-	for _, value := range values {
-		normalized := strings.ToLower(strings.TrimSpace(value))
-		switch {
-		case normalized == "", normalized == "auto":
-			continue
-		case strings.Contains(normalized, "anthropic"):
-			return "anthropic"
-		case strings.Contains(normalized, "response"), strings.Contains(normalized, "resp_api"):
-			return "responses"
-		default:
-			return "openai"
-		}
-	}
-	return "openai"
+	return providercfg.ResolveAPIStyle(style, meta)
+}
+
+func providerBaseURL(cfg protocol.ProviderConfig) string {
+	return cfg.EffectiveBaseURL()
 }
 
 func nameOf(meta *protocol.ModelConfig) string {
@@ -96,14 +86,6 @@ func nameOf(meta *protocol.ModelConfig) string {
 		return ""
 	}
 	return meta.Name
-}
-
-func providerBaseURL(cfg protocol.ProviderConfig) string {
-	baseURL := strings.TrimSpace(cfg.BaseURL)
-	if cfg.ModelConfig != nil && strings.TrimSpace(cfg.ModelConfig.BaseURL) != "" {
-		baseURL = strings.TrimSpace(cfg.ModelConfig.BaseURL)
-	}
-	return baseURL
 }
 
 func firstNonEmpty(values ...string) string {

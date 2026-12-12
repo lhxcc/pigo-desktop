@@ -22,51 +22,12 @@ import (
 // thresholds through RunConfig and persists the result from OnCompaction.
 
 const (
-	// compactionReserveTokens is held back from the window for the summary
-	// request and the model's own output, matching pigo's default.
-	compactionReserveTokens = 16384
-	// compactionKeepRecentTokens is the approximate recent context retained
-	// verbatim, matching pigo's default.
-	compactionKeepRecentTokens = 20000
 	// compactionPersistTimeout bounds the two host calls one checkpoint needs so
 	// a stalled host cannot hold the agent loop indefinitely.
 	compactionPersistTimeout = 15 * time.Second
 
 	compactionRetentionCompletedTurn = "completed_turn"
 )
-
-// compactionSettingsForWindow derives thresholds that stay meaningful for both
-// tiny and large windows. The defaults assume a real model window; a small one
-// must not leave a negative usable budget or a retained tail larger than the
-// whole window.
-func compactionSettingsForWindow(window int) compaction.CompactionSettings {
-	if window <= 0 {
-		return compaction.CompactionSettings{}
-	}
-	reserve := window / 2
-	if reserve > compactionReserveTokens {
-		reserve = compactionReserveTokens
-	}
-	if reserve < 1 {
-		reserve = 1
-	}
-	usable := window - reserve
-	if usable < 1 {
-		usable = 1
-	}
-	keep := usable / 3
-	if keep > compactionKeepRecentTokens {
-		keep = compactionKeepRecentTokens
-	}
-	if keep < 1 {
-		keep = 1
-	}
-	return compaction.CompactionSettings{
-		Enabled:          true,
-		ReserveTokens:    reserve,
-		KeepRecentTokens: keep,
-	}
-}
 
 // compactionRecord mirrors CompactionRecord in
 // crates/host-core/src/transcripts.rs, the payload session.appendCompaction
@@ -266,7 +227,7 @@ func (s *Session) compactOverflow(ctx context.Context, llm *provider.LlmContext)
 	apiKey := s.runCfg.APIKey
 	thinking := s.thinking
 	s.mu.Unlock()
-	settings := compactionSettingsForWindow(model.ContextWindow)
+	settings := compaction.SettingsForWindow(model.ContextWindow)
 	res, err := compaction.Compact(
 		ctx,
 		s.baseStreamFn,
@@ -370,10 +331,10 @@ func (s *Session) Compact(ctx context.Context) error {
 	apiKey := s.runCfg.APIKey
 	thinking := s.thinking
 	s.mu.Unlock()
-	settings := compactionSettingsForWindow(model.ContextWindow)
+	settings := compaction.SettingsForWindow(model.ContextWindow)
 	reserve := settings.ReserveTokens
 	if reserve <= 0 {
-		reserve = compactionReserveTokens
+		reserve = compaction.DefaultCompactionSettings.ReserveTokens
 	}
 	summary, err := compaction.GenerateSummary(
 		ctx,

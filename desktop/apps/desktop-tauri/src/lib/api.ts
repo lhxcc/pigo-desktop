@@ -584,6 +584,7 @@ export const api = {
     title?: string;
     prompt: string;
     cadence?: ScheduledTask["cadence"];
+    permissionMode?: ScheduledTask["permissionMode"];
     enabled?: boolean;
     projectPath?: string;
   }) => invoke<{ task: ScheduledTask }>(IPC.invoke.scheduledCreate, input),

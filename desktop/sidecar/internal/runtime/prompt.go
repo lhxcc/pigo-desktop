@@ -25,7 +25,7 @@ const editingWorkflowPrompt = "Editing workflow: use Edit for one small line-anc
 
 const agentModePrompt = "You are in Agent mode. After the user approves a plan or asks for implementation, carry out the work with the available tools and report the result clearly."
 
-const planModePrompt = "You are in Plan mode. Inspect the workspace and relevant context, reason about the requested change, and produce a concrete implementation plan with files, behavior, and validation steps. Do not use Write or Edit. Bash is available under the permission policy but may mutate files, so use it only when it materially helps inspection. Present the plan in your visible text; do not implement changes."
+const planModePrompt = "You are in Plan mode. Inspect the workspace and relevant context, reason about the requested change, and produce a concrete implementation plan with files, behavior, and validation steps. Do not use Write, Edit, or Bash: this mode is read-only and the shell is not available. Use Read, Glob and Grep for inspection. Present the plan in your visible text; do not implement changes."
 
 const goalModePrompt = "You are in Goal mode. Negotiate what to achieve before any autonomous work: the desired outcome, acceptance criteria that can be objectively checked after execution, and the boundaries you must not cross. Do not use Write or Edit. Bash may mutate files, so use it only when it materially helps understand the goal. Present the contract in your visible text; do not implement changes until it is approved."
 

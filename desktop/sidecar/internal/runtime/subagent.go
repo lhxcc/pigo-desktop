@@ -25,6 +25,7 @@ import (
 	"github.com/smallnest/pigo/desktop/sidecar/internal/protocol"
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
+	"github.com/smallnest/pigo/internal/compaction"
 	"github.com/smallnest/pigo/internal/provider"
 	pigoruntime "github.com/smallnest/pigo/internal/runtime"
 )
@@ -1553,7 +1554,7 @@ func (s *Session) subagentRunConfig(
 		loop.Provider = config.ID
 		loop.APIKey = apiKey
 		loop.ContextWindow = model.ContextWindow
-		loop.Compaction = compactionSettingsForWindow(model.ContextWindow)
+		loop.Compaction = compaction.SettingsForWindow(model.ContextWindow)
 		loop.Headers = config.Headers
 		loop.GetAPIKey = nil
 		if config.AuthKind == "oauth" {

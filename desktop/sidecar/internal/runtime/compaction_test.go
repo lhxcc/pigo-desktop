@@ -14,6 +14,7 @@ import (
 
 	"github.com/smallnest/pigo/desktop/sidecar/internal/protocol"
 	"github.com/smallnest/pigo/internal/agentcore"
+	"github.com/smallnest/pigo/internal/compaction"
 	"github.com/smallnest/pigo/internal/provider"
 )
 
@@ -287,14 +288,17 @@ func TestCompactionCheckpointReplaysIntoNextRuntime(t *testing.T) {
 }
 
 func TestCompactionSettingsStayValidForSmallWindows(t *testing.T) {
-	settings := compactionSettingsForWindow(1200)
+	// The derivation itself lives in internal/compaction (audit R5: one
+	// implementation shared with the CLI); this pins the values the sidecar
+	// actually runs with.
+	settings := compaction.SettingsForWindow(1200)
 	if !settings.Enabled || settings.ReserveTokens != 600 || settings.KeepRecentTokens != 200 {
 		t.Fatalf("settings = %#v", settings)
 	}
-	if settings := compactionSettingsForWindow(0); settings.Enabled {
+	if settings := compaction.SettingsForWindow(0); settings.Enabled {
 		t.Fatalf("unknown window enabled compaction: %#v", settings)
 	}
-	if settings := compactionSettingsForWindow(6); !settings.Enabled ||
+	if settings := compaction.SettingsForWindow(6); !settings.Enabled ||
 		settings.ReserveTokens <= 0 || settings.KeepRecentTokens <= 0 ||
 		settings.KeepRecentTokens > 6-settings.ReserveTokens {
 		t.Fatalf("tiny window settings = %#v", settings)

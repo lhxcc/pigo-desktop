@@ -1,5 +1,6 @@
 /** Shared public types grouped by the owning application domain. */
 import type { Mode } from "./common.js";
+import type { GlobalPermissionMode } from "./permissions.js";
 
 export type AppVersionInfo = {
   name: string;
@@ -106,6 +107,11 @@ export type ScheduledTask = {
   prompt: string;
   cadence: ScheduledTaskCadence;
   mode: Mode;
+  /**
+   * Task-level switch for unattended runs. Defaults to `ask`; only `auto`
+   * tasks are started by the scheduler when their window elapses.
+   */
+  permissionMode?: GlobalPermissionMode;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;

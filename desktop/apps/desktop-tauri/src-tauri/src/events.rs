@@ -272,6 +272,7 @@ async fn handle_agent_event(app: &tauri::AppHandle, state: &Arc<AppState>, envel
             if let Err(e) = state.host.call("session.endTurn", params).await {
                 log::warn!("session.endTurn(error) failed: {e}");
             }
+            settle_scheduled_run(state, session_id, "error", Some(error_code)).await;
             crate::collaboration::settle_async(app, state, turn_id);
             let app = app.clone();
             let state = state.clone();
@@ -288,6 +289,7 @@ async fn handle_agent_event(app: &tauri::AppHandle, state: &Arc<AppState>, envel
             if let Err(e) = state.host.call("session.endTurn", params).await {
                 log::warn!("session.endTurn(completed) failed: {e}");
             }
+            settle_scheduled_run(state, session_id, "completed", None).await;
             crate::collaboration::settle_async(app, state, turn_id);
             if let Err(e) = state
                 .host
@@ -585,6 +587,30 @@ fn clear_active_tools(state: &AppState, session_id: &str) {
         .lock()
         .unwrap()
         .retain(|(pending_session, _), _| pending_session != session_id);
+}
+
+/// Close whatever scheduled run this session belongs to, if any.
+///
+/// Both the unattended runner (`scheduler`) and the renderer's "run now" create
+/// their run through `scheduled.run`, so at turn end the session id is the only
+/// handle the shell still has. Without this the run stays `running` forever and
+/// the task's single-run guard blocks every later attempt.
+async fn settle_scheduled_run(
+    state: &AppState,
+    session_id: &str,
+    status: &str,
+    error_code: Option<&str>,
+) {
+    if !state.host.is_available() {
+        return;
+    }
+    let mut params = json!({ "sessionId": session_id, "status": status });
+    if let Some(code) = error_code {
+        params["errorCode"] = json!(code);
+    }
+    if let Err(e) = state.host.call("scheduled.finishRunBySession", params).await {
+        log::warn!("scheduled.finishRunBySession failed: {e}");
+    }
 }
 
 /// Project one tool result into the text a transcript row stores. Host rows

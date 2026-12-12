@@ -39,6 +39,7 @@ mod queue;
 mod remote_channel;
 mod router;
 mod rpc;
+mod scheduler;
 mod session_export;
 mod shell;
 mod state;

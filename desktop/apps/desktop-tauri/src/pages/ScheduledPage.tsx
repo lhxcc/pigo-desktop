@@ -6,6 +6,18 @@ import { api } from "../lib/api";
 import { Badge, Button, Field, Input, Panel, Select, Textarea } from "../components/ui";
 import { IconClock } from "../components/icons";
 
+const UNATTENDED_MODES = ["ask", "accept-edits", "auto"] as const;
+type UnattendedMode = (typeof UNATTENDED_MODES)[number];
+const UNATTENDED_LABEL: Record<UnattendedMode, string> = {
+  ask: "chat.permissionAsk",
+  "accept-edits": "chat.permissionAcceptEdits",
+  auto: "chat.permissionAuto",
+};
+
+/// Host default for a task whose switch was never set: it waits for a manual run.
+const unattendedMode = (task: ScheduledTask): UnattendedMode =>
+  UNATTENDED_MODES.find((mode) => mode === task.permissionMode) ?? "ask";
+
 export function ScheduledPage() {
   const { t, i18n } = useTranslation();
   const showToast = useAppStore((s) => s.showToast);
@@ -19,6 +31,7 @@ export function ScheduledPage() {
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
   const [cadence, setCadence] = useState<ScheduledTask["cadence"]>("manual");
+  const [permissionMode, setPermissionMode] = useState<UnattendedMode>("ask");
   const [loading, setLoading] = useState(false);
 
   const refresh = async () => {
@@ -84,6 +97,20 @@ export function ScheduledPage() {
                 </Select>
               </Field>
             </div>
+            <div className="min-w-[160px] flex-1">
+              <Field label={t("scheduled.unattended")} hint={t("scheduled.unattendedHint")}>
+                <Select
+                  value={permissionMode}
+                  onChange={(e) => setPermissionMode(e.target.value as UnattendedMode)}
+                >
+                  {UNATTENDED_MODES.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {t(UNATTENDED_LABEL[mode])}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
             <Button
               variant="primary"
               disabled={loading || !prompt.trim()}
@@ -93,12 +120,14 @@ export function ScheduledPage() {
                     title: title.trim() || t("chat.untitledTask"),
                     prompt: prompt.trim(),
                     cadence,
+                    permissionMode,
                     enabled: true,
                     projectPath: activeProjectPath,
                   });
                   setTitle("");
                   setPrompt("");
                   setCadence("manual");
+                  setPermissionMode("ask");
                   await refresh();
                   showToast(t("scheduled.create"), { variant: "success" });
                 } catch (e) {
@@ -134,6 +163,9 @@ export function ScheduledPage() {
                       {task.enabled ? t("scheduled.enabled") : t("scheduled.disabled")}
                     </Badge>
                     <Badge tone="neutral">{cadenceLabel(task.cadence)}</Badge>
+                    <Badge tone={unattendedMode(task) === "auto" ? "success" : "neutral"}>
+                      {t(UNATTENDED_LABEL[unattendedMode(task)])}
+                    </Badge>
                   </div>
                   <div className="dest-row-meta line-clamp-2">{task.prompt}</div>
                   <div className="dest-row-meta">
@@ -146,6 +178,24 @@ export function ScheduledPage() {
                   </div>
                 </div>
                 <div className="dest-row-actions">
+                  <Select
+                    className="w-[140px]"
+                    aria-label={t("scheduled.unattended")}
+                    value={unattendedMode(task)}
+                    onChange={async (e) => {
+                      await api.updateScheduled({
+                        id: task.id,
+                        permissionMode: e.target.value as ScheduledTask["permissionMode"],
+                      });
+                      await refresh();
+                    }}
+                  >
+                    {UNATTENDED_MODES.map((mode) => (
+                      <option key={mode} value={mode}>
+                        {t(UNATTENDED_LABEL[mode])}
+                      </option>
+                    ))}
+                  </Select>
                   <Button
                     size="sm"
                     variant="primary"

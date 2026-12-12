@@ -6,12 +6,58 @@ import (
 	"io"
 	"log"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/smallnest/pigo/desktop/sidecar/internal/jsonrpc"
 	"github.com/smallnest/pigo/desktop/sidecar/internal/protocol"
 )
+
+func TestConfigureNegotiatesProtocolVersion(t *testing.T) {
+	clientToServer, serverSide := net.Pipe()
+	serverToClient, clientSide := net.Pipe()
+
+	serverConn := jsonrpc.NewConn(serverSide, serverToClient)
+	clientConn := jsonrpc.NewConn(clientSide, clientToServer)
+
+	srv := New(Options{Version: "test-version", Logger: log.New(io.Discard, "", 0)})
+	srv.Register(serverConn)
+	go func() { _ = serverConn.Serve() }()
+	go func() { _ = clientConn.Serve() }()
+	defer func() {
+		clientConn.Close(nil)
+		serverConn.Close(nil)
+		_ = clientToServer.Close()
+		_ = serverSide.Close()
+		_ = serverToClient.Close()
+		_ = clientSide.Close()
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	matched, err := call[protocol.ConfigureResult](ctx, clientConn, protocol.MethodSidecarConfigure, protocol.ConfigureParams{
+		HostBinary:      "host-core",
+		DataDir:         "/tmp",
+		ProtocolVersion: protocol.ProtocolVersion,
+	})
+	if err != nil {
+		t.Fatalf("configure with the current protocol: %v", err)
+	}
+	if matched.ProtocolVersion != protocol.ProtocolVersion {
+		t.Fatalf("configure result must echo protocol %d, got %d", protocol.ProtocolVersion, matched.ProtocolVersion)
+	}
+
+	_, err = call[protocol.ConfigureResult](ctx, clientConn, protocol.MethodSidecarConfigure, protocol.ConfigureParams{
+		HostBinary:      "host-core",
+		DataDir:         "/tmp",
+		ProtocolVersion: protocol.ProtocolVersion + 1,
+	})
+	if err == nil || !strings.Contains(err.Error(), "PROTOCOL_MISMATCH") {
+		t.Fatalf("a drifted protocol must be rejected, got %v", err)
+	}
+}
 
 func TestConfigureHealthAndStatusOverJSONRPC(t *testing.T) {
 	clientToServer, serverSide := net.Pipe()

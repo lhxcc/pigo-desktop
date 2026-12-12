@@ -503,7 +503,10 @@ contract is being negotiated.
 - `scheduled.list` / `scheduled.create` / `scheduled.update` /
   `scheduled.delete`
 - `scheduled.import` — imports task records and normalizes their persisted mode
-- `scheduled.run` / `scheduled.finishRun` / `scheduled.listRuns`
+- `scheduled.run` / `scheduled.finishRun` / `scheduled.finishRunBySession` /
+  `scheduled.listRuns`
+- `scheduled.due` — the tasks whose cadence window has elapsed; the shell's
+  runner polls it instead of recomputing cadences
 
 The wire `ScheduledTask.mode` is a normalized projection of the durable
 `config_json.mode`; create, update, and import map legacy `chat` to `plan` and
@@ -511,6 +514,14 @@ default missing values to `agent`. `scheduled.run` reads the selected task's
 persisted mode; a `plan` or `goal` task fails with
 `PLAN_REQUIRES_INTERACTIVE_SESSION` before creating a session or run. It never
 uses `settings.defaultMode` as the task mode.
+
+`ScheduledTask.permissionMode` is the task-level switch for unattended runs,
+persisted in `config_json` and defaulting to `ask`; `inherit` is rejected so a
+global default can never arm every task at once. Only an `auto` task is started
+by the runner, which passes `permissionMode: "auto"` to `scheduled.run` so the
+created session auto-approves its own tools. A task may have at most one
+unsettled run: `scheduled.run` answers `TASK_ALREADY_RUNNING` otherwise, and
+`handshake` closes runs left `running` by a previous process (`APP_RESTART`).
 
 Canonical thinking levels at the host boundary are:
 

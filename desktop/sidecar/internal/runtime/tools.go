@@ -21,8 +21,10 @@ type catalogResponse struct {
 // itself is owned by host-core; this table keeps the mode boundary explicit.
 var hostToolNamesByMode = map[string]map[string]bool{
 	"agent": {"Read": true, "Write": true, "Edit": true, "Bash": true, "Glob": true, "Grep": true},
-	"plan":  {"Read": true, "Glob": true, "Grep": true, "Bash": true},
-	"goal":  {"Read": true, "Glob": true, "Grep": true, "Bash": true},
+	// Plan is read-only: no shell, because a redirect writes files. Goal keeps
+	// Bash for inspection while it negotiates the contract.
+	"plan": {"Read": true, "Glob": true, "Grep": true},
+	"goal": {"Read": true, "Glob": true, "Grep": true, "Bash": true},
 }
 
 var toolParamAliases = map[string]map[string]string{

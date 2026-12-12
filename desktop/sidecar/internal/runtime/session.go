@@ -14,6 +14,7 @@ import (
 	"github.com/smallnest/pigo/desktop/sidecar/internal/protocol"
 	"github.com/smallnest/pigo/internal/agentcore"
 	"github.com/smallnest/pigo/internal/agenttool"
+	"github.com/smallnest/pigo/internal/compaction"
 	"github.com/smallnest/pigo/internal/provider"
 	pigoruntime "github.com/smallnest/pigo/internal/runtime"
 )
@@ -253,7 +254,7 @@ func NewSession(
 	// Auto-compaction is inert without a known window; pigo's loop treats that
 	// the same way, so a provider row without a context size keeps its old
 	// behavior instead of compacting on every turn.
-	session.runCfg.Compaction = compactionSettingsForWindow(session.model.ContextWindow)
+	session.runCfg.Compaction = compaction.SettingsForWindow(session.model.ContextWindow)
 	return session, nil
 }
 
@@ -402,7 +403,7 @@ func (s *Session) UpdateParams(params protocol.PromptParams) {
 		window = config.ContextWindow
 	}
 	s.runCfg.LoopConfig.ContextWindow = window
-	s.runCfg.Compaction = compactionSettingsForWindow(window)
+	s.runCfg.Compaction = compaction.SettingsForWindow(window)
 }
 
 // Steer queues user input into the running turn. The loop pulls it after the

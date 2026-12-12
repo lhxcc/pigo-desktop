@@ -1257,6 +1257,11 @@ async fn handle_request(
             }
             let mut st = state.lock().await;
             st.handshook = true;
+            // A run whose owner died (app quit, host crash) would otherwise
+            // stay `running` and block its task's single-run guard forever.
+            if let Err(error) = scheduled::fail_orphan_runs(&st.db, "APP_RESTART") {
+                tracing::warn!(%error, "orphan scheduled runs not closed");
+            }
             // Restore the current workspace from kv → projects.
             if let Ok(Some(pid)) = st.db.kv_get("app", "currentProjectId") {
                 let pid = pid
@@ -2916,11 +2921,39 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "imported": imported }))
         }
+        "scheduled.due" => {
+            // The shell's runner polls this instead of recomputing cadences, so
+            // the schedule lives in exactly one place.
+            let now = params
+                .get("nowMs")
+                .and_then(|v| v.as_i64())
+                .unwrap_or_else(crate::db::now_ms);
+            let st = state.lock().await;
+            let tasks = scheduled::due_tasks(&st.db, now)
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            Ok(json!({ "tasks": tasks }))
+        }
         "scheduled.run" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+            // An unattended run pins the task's own permission mode here; a
+            // manual run leaves it unset and keeps the session's `inherit`.
+            let permission_mode = match params.get("permissionMode").and_then(|v| v.as_str()) {
+                Some(mode) if sessions::is_valid_permission_mode(mode) => Some(mode.to_string()),
+                Some(mode) => {
+                    return Err(rpc_err(
+                        1002,
+                        format!(
+                            "permissionMode must be one of {} (got {mode})",
+                            sessions::PERMISSION_MODES.join(", ")
+                        ),
+                        "INVALID_PARAMS",
+                    ))
+                }
+                None => None,
+            };
             let st = state.lock().await;
             let task = scheduled::get_task(&st.db, id)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
@@ -2929,6 +2962,17 @@ async fn handle_request(
             // so neither can run unattended.
             if sessions::is_contract_mode(&task.mode) {
                 return Err(plan_rpc_err("PLAN_REQUIRES_INTERACTIVE_SESSION"));
+            }
+            // One unsettled run per task: a second row would leave two
+            // `running` runs with no way to tell which one to settle.
+            if scheduled::has_running_run(&st.db, id)
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+            {
+                return Err(rpc_err(
+                    1009,
+                    "scheduled task already has a running run",
+                    "TASK_ALREADY_RUNNING",
+                ));
             }
             let settings = st
                 .db
@@ -2977,7 +3021,7 @@ async fn handle_request(
                         .map(str::to_string),
                     project_path: run_project_path,
                     thinking_level: None,
-                    permission_mode: None,
+                    permission_mode,
                     group_id: run_group_id,
                 },
             )
@@ -3017,6 +3061,28 @@ async fn handle_request(
             )
             .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "ok": ok }))
+        }
+        "scheduled.finishRunBySession" => {
+            // Turn end only carries the session id, and both the runner and the
+            // renderer's "run now" create their run through `scheduled.run`;
+            // settling by session is what closes a manual run too.
+            let session_id = params
+                .get("sessionId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let status = params
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("completed");
+            let st = state.lock().await;
+            let closed = scheduled::finish_run_for_session(
+                &st.db,
+                session_id,
+                status,
+                params.get("errorCode").and_then(|v| v.as_str()),
+            )
+            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            Ok(json!({ "closed": closed }))
         }
         "scheduled.listRuns" => {
             let task_id = params.get("taskId").and_then(|v| v.as_str());
@@ -3360,11 +3426,12 @@ async fn handle_request(
                     let error_code = if cancelled {
                         "TOOL_ABORTED"
                     } else if sessions::is_contract_mode(&durable_mode)
-                        && !PermissionManager::plan_mode_allows(&p.tool_name)
+                        && !PermissionManager::contract_mode_allows(&durable_mode, &p.tool_name)
                     {
                         match p.tool_name.as_str() {
                             "Write" => "WRITE_DISABLED_IN_PLAN",
                             "Edit" => "EDIT_DISABLED_IN_PLAN",
+                            "Bash" => "TOOL_DISABLED_IN_PLAN",
                             name if name.starts_with("plugin_") => "PLUGIN_DISABLED_IN_PLAN",
                             _ => "TOOL_DISABLED_IN_PLAN",
                         }
@@ -6557,6 +6624,115 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn scheduled_run_refuses_a_second_unsettled_run() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let mut app_state = AppState::open(data_dir.path()).unwrap();
+        app_state.handshook = true;
+        let task = scheduled::create_task(
+            &app_state.db,
+            &json!({ "title": "Agent schedule", "prompt": "run this" }),
+        )
+        .unwrap();
+        let run_id = scheduled::begin_run(&app_state.db, &task.id, None).unwrap();
+        let state = Arc::new(Mutex::new(app_state));
+        let (tx, _rx) = mpsc::unbounded_channel();
+
+        let error = handle_request(
+            state.clone(),
+            "scheduled.run",
+            json!({ "id": task.id.clone() }),
+            tx,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.data.unwrap()["errorCode"], "TASK_ALREADY_RUNNING");
+
+        // Settled runs no longer block a new one, and an explicit permission
+        // mode is pinned on the created session.
+        {
+            let st = state.lock().await;
+            assert!(scheduled::finish_run(&st.db, &run_id, "completed", None).unwrap());
+        }
+        let result = handle_request(
+            state.clone(),
+            "scheduled.run",
+            json!({ "id": task.id, "permissionMode": "auto" }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        let st = state.lock().await;
+        let session_id = result["sessionId"].as_str().unwrap();
+        assert_eq!(
+            sessions::session_permission_mode(&st.db, session_id)
+                .unwrap()
+                .as_deref(),
+            Some("auto")
+        );
+    }
+
+    #[tokio::test]
+    async fn scheduled_run_rejects_an_unknown_permission_mode() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let mut app_state = AppState::open(data_dir.path()).unwrap();
+        app_state.handshook = true;
+        let task = scheduled::create_task(&app_state.db, &json!({ "prompt": "run this" })).unwrap();
+        let state = Arc::new(Mutex::new(app_state));
+
+        let error = handle_request(
+            state.clone(),
+            "scheduled.run",
+            json!({ "id": task.id, "permissionMode": "yolo" }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.data.unwrap()["errorCode"], "INVALID_PARAMS");
+        let st = state.lock().await;
+        let session_count: i64 = st
+            .db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(session_count, 0);
+    }
+
+    #[tokio::test]
+    async fn scheduled_due_only_returns_elapsed_tasks() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let mut app_state = AppState::open(data_dir.path()).unwrap();
+        app_state.handshook = true;
+        let task = scheduled::create_task(
+            &app_state.db,
+            &json!({ "prompt": "hourly", "cadence": "hourly" }),
+        )
+        .unwrap();
+        let created = crate::db::ts_to_ms(&task.created_at);
+        let state = Arc::new(Mutex::new(app_state));
+
+        let early = handle_request(
+            state.clone(),
+            "scheduled.due",
+            json!({ "nowMs": created + 3_599_999 }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(early["tasks"].as_array().unwrap().len(), 0);
+
+        let due = handle_request(
+            state.clone(),
+            "scheduled.due",
+            json!({ "nowMs": created + 3_600_000 }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(due["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(due["tasks"][0]["permissionMode"], "ask");
+    }
+
+    #[tokio::test]
     async fn begin_turn_reports_agent_busy_without_creating_a_duplicate() {
         let data_dir = tempfile::tempdir().unwrap();
         let mut app_state = AppState::open(data_dir.path()).unwrap();
@@ -7104,7 +7280,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn plan_authorization_uses_durable_mode_and_keeps_bash_permission_semantics() {
+    async fn plan_authorization_uses_durable_mode_and_denies_bash() {
         let data_dir = tempfile::tempdir().unwrap();
         let project = data_dir.path().join("project");
         fs::create_dir_all(&project).unwrap();
@@ -7170,12 +7346,15 @@ mod tests {
             assert_eq!(result["ok"], false);
         }
 
+        // Plan is read-only: Bash is denied outright, whatever the permission
+        // mode says. A shell redirect writes files, so leaving Bash in the
+        // allowlist made "plan mode never writes" a prompt-only promise (D2).
         let bash = handle_request(
             state.clone(),
             "tools.execute",
             json!({
                 "sessionId": session_id,
-                "toolCallId": "bash-auto",
+                "toolCallId": "bash-plan",
                 "toolName": "Bash",
                 "args": { "command": plan_bash_command },
                 "expectedCommandShellId": command_shell_id,
@@ -7186,56 +7365,8 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(bash["ok"], true);
-        assert_eq!(bash["content"]["stdout"], "plan-bash");
-
-        sessions::configure_session_with_thinking(
-            &state.lock().await.db,
-            &session_id,
-            "plan",
-            None,
-            None,
-            None,
-            Some("ask"),
-        )
-        .unwrap();
-        #[cfg(windows)]
-        let ask_bash_command = "[Console]::Out.Write('ask-bash')";
-        #[cfg(not(windows))]
-        let ask_bash_command = "printf ask-bash";
-        let (notify_tx, mut notify_rx) = mpsc::unbounded_channel();
-        let pending_state = state.clone();
-        let pending_task = tokio::spawn(async move {
-            handle_request(
-                pending_state,
-                "tools.execute",
-                json!({
-                    "sessionId": session_id,
-                    "toolCallId": "bash-ask",
-                    "toolName": "Bash",
-                    "args": { "command": ask_bash_command },
-                    "expectedCommandShellId": command_shell_id,
-                    "expectedCommandShellDialect": crate::tools::shell::dialect_for_id(command_shell_id),
-                    "mode": "agent"
-                }),
-                notify_tx,
-            )
-            .await
-        });
-        let notification = notify_rx.recv().await.unwrap();
-        let notification: Value = serde_json::from_str(&notification).unwrap();
-        assert_eq!(notification["method"], "permissions.request");
-        let request_id = notification["params"]["requestId"].as_str().unwrap();
-        handle_request(
-            state,
-            "permissions.resolve",
-            json!({ "requestId": request_id, "decision": "allow-once" }),
-            tx,
-        )
-        .await
-        .unwrap();
-        let pending_result = pending_task.await.unwrap().unwrap();
-        assert_eq!(pending_result["ok"], true);
+        assert_eq!(bash["ok"], false);
+        assert_eq!(bash["errorCode"], "TOOL_DISABLED_IN_PLAN");
     }
 
     #[tokio::test]

@@ -313,6 +313,17 @@ pub async fn route(
                         json!({ "sessionId": session_id, "turnId": turn_id, "status": "aborted" }),
                     )
                     .await;
+                // An aborted turn must not leave its scheduled run `running`.
+                if let Err(e) = state
+                    .host
+                    .call(
+                        "scheduled.finishRunBySession",
+                        json!({ "sessionId": session_id, "status": "aborted" }),
+                    )
+                    .await
+                {
+                    log::warn!("scheduled.finishRunBySession failed: {e}");
+                }
             }
             envelope_result("sidecar", sidecar_result)
         }

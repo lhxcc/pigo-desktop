@@ -200,13 +200,34 @@ pub async fn boot(app: tauri::AppHandle, state: Arc<AppState>) {
                 "hostBinary": state.host.binary.to_string_lossy(),
                 "dataDir": state.data_dir.to_string_lossy(),
                 "networkProxy": serde_json::Value::Null,
+                "protocolVersion": crate::state::PROTOCOL_VERSION,
             });
-            if let Err(e) = state.sidecar.call("sidecar.configure", configure).await {
-                log::warn!("sidecar.configure failed: {e}");
-                emit_host_status(
-                    &app,
-                    json!({ "ok": false, "component": "sidecar", "message": e.to_string() }),
-                );
+            match state.sidecar.call("sidecar.configure", configure).await {
+                Ok(reply) => {
+                    let remote = reply
+                        .get("protocolVersion")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0);
+                    if remote != 0 && remote != u64::from(crate::state::PROTOCOL_VERSION) {
+                        let message = format!(
+                            "sidecar protocol {remote} != shell protocol {}",
+                            crate::state::PROTOCOL_VERSION
+                        );
+                        log::error!("sidecar.configure rejected: {message}");
+                        emit_host_status(
+                            &app,
+                            json!({ "ok": false, "component": "sidecar", "fatal": true, "message": message }),
+                        );
+                        state.sidecar.stop_restart();
+                    }
+                }
+                Err(e) => {
+                    log::warn!("sidecar.configure failed: {e}");
+                    emit_host_status(
+                        &app,
+                        json!({ "ok": false, "component": "sidecar", "message": e.to_string() }),
+                    );
+                }
             }
         }
         Err(e) => {
@@ -218,6 +239,10 @@ pub async fn boot(app: tauri::AppHandle, state: Arc<AppState>) {
         }
     }
     state.sidecar.supervise(app.clone(), None);
+
+    // Unattended scheduled tasks: nothing else ever calls `scheduled.run`, so
+    // without this loop a task only runs when the user presses "run now".
+    crate::scheduler::start(app.clone(), state.clone());
 
     // The shell emits hostStatus shortly after boot rather than waiting for
     // renderer readiness — the renderer also subscribes late, so re-emit on an

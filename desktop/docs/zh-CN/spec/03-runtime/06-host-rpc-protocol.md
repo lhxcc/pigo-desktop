@@ -348,7 +348,9 @@ ids 和非负 `tokensBefore`；它不会插入 message/search 行
 - `scheduled.list` / `scheduled.create` / `scheduled.update` /
   `scheduled.delete`
 - `scheduled.import` — 导入任务记录并标准化其持久模式
-- `scheduled.run` / `scheduled.finishRun` / `scheduled.listRuns`
+- `scheduled.run` / `scheduled.finishRun` / `scheduled.finishRunBySession` /
+  `scheduled.listRuns`
+- `scheduled.due` — 周期窗口已到期的任务；Shell 的 runner 轮询它，而不是自己重算周期
 
 线 `ScheduledTask.mode` 是耐用的标准化投影
 `config_json.mode`；创建、更新和导入映射旧版 `chat` 到 `plan` 以及
@@ -356,6 +358,13 @@ ids 和非负 `tokensBefore`；它不会插入 message/search 行
 持久模式； `plan` 或 `goal` 任务失败并显示
 创建会话或运行之前的 `PLAN_REQUIRES_INTERACTIVE_SESSION`。它从来没有
 使用 `settings.defaultMode` 作为任务模式。
+
+`ScheduledTask.permissionMode` 是无人值守运行的任务级开关，持久在
+`config_json`，默认 `ask`；`inherit` 会被拒绝，避免全局默认值一次武装所有任务。
+runner 只启动 `auto` 任务，并在调用 `scheduled.run` 时传
+`permissionMode: "auto"`，让新建会话自动批准自己的工具调用。一个任务最多只有一个
+未结算的 run：否则 `scheduled.run` 返回 `TASK_ALREADY_RUNNING`，而 `handshake`
+会把上一个进程留下的 `running` run 结算为 `APP_RESTART`。
 
 宿主边界的规范思维水平是：
 

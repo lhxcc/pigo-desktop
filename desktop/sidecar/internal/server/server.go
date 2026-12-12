@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -80,11 +81,19 @@ func (s *Server) handleConfigure(_ context.Context, params json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
+	// Version negotiation first: a drifted shell must not get to run turns
+	// against tool schemas and event fields it does not understand.
+	if config.ProtocolVersion != 0 && config.ProtocolVersion != protocol.ProtocolVersion {
+		return nil, fmt.Errorf(
+			"PROTOCOL_MISMATCH: sidecar speaks protocol %d, shell sent %d",
+			protocol.ProtocolVersion, config.ProtocolVersion,
+		)
+	}
 	s.mu.Lock()
 	s.config = config
 	s.mu.Unlock()
-	logf(s.logger, "sidecar.configure hostBinary=%q dataDir=%q", config.HostBinary, config.DataDir)
-	return protocol.ConfigureResult{OK: true, Mode: "host-proxy"}, nil
+	logf(s.logger, "sidecar.configure hostBinary=%q dataDir=%q protocol=%d", config.HostBinary, config.DataDir, protocol.ProtocolVersion)
+	return protocol.ConfigureResult{OK: true, Mode: "host-proxy", ProtocolVersion: protocol.ProtocolVersion}, nil
 }
 
 func (s *Server) handleHealth(_ context.Context, _ json.RawMessage) (any, error) {

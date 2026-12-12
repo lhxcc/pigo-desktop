@@ -4,7 +4,11 @@
 // interchangeable with them.
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/smallnest/pigo/internal/providercfg"
+)
 
 // Inbound methods: the Tauri shell calls the sidecar.
 const (
@@ -50,16 +54,25 @@ const (
 )
 
 // ConfigureParams is the sidecar.configure payload.
+// ProtocolVersion is the shell<->sidecar contract version. The shell sends its
+// own value in sidecar.configure so a drifted pair fails at handshake instead of
+// silently mismatching tool schemas or event fields mid-turn.
+const ProtocolVersion = 11
+
 type ConfigureParams struct {
-	HostBinary   string          `json:"hostBinary,omitempty"`
-	DataDir      string          `json:"dataDir,omitempty"`
-	NetworkProxy json.RawMessage `json:"networkProxy,omitempty"`
+	HostBinary      string          `json:"hostBinary,omitempty"`
+	DataDir         string          `json:"dataDir,omitempty"`
+	NetworkProxy    json.RawMessage `json:"networkProxy,omitempty"`
+	ProtocolVersion int             `json:"protocolVersion,omitempty"`
 }
 
 // ConfigureResult mirrors the Node sidecar's reply.
 type ConfigureResult struct {
 	OK   bool   `json:"ok"`
 	Mode string `json:"mode"`
+	// ProtocolVersion is the sidecar's own contract version, so the shell can
+	// reject a mismatch even when an older sidecar ignored the request field.
+	ProtocolVersion int `json:"protocolVersion"`
 }
 
 // HealthResult reports the sidecar's state.
@@ -344,39 +357,15 @@ type DreamResult struct {
 	Report json.RawMessage `json:"report"`
 }
 
-// ProviderConfig mirrors RuntimeProviderConfig in the desktop sidecar. The Tauri
-// shell resolves the provider row and ships it with every prompt.
-type ProviderConfig struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	VendorKey         string `json:"vendorKey,omitempty"`
-	BaseURL           string `json:"baseUrl,omitempty"`
-	ModelID           string `json:"modelId"`
-	APIKey            string `json:"apiKey"`
-	AuthKind          string `json:"authKind,omitempty"`
-	APIStyle          string `json:"apiStyle,omitempty"`
-	SupportsReasoning bool   `json:"supportsReasoning"`
-	// SupportsImages is the effective binding capability. Nil preserves the
-	// published ModelConfig input fallback for older callers.
-	SupportsImages          *bool             `json:"supportsVision,omitempty"`
-	SupportedThinkingLevels []string          `json:"supportedThinkingLevels,omitempty"`
-	ModelConfig             *ModelConfig      `json:"modelConfig,omitempty"`
-	Headers                 map[string]string `json:"headers,omitempty"`
-}
+// ProviderConfig is the provider row the Tauri shell resolves and ships with
+// every prompt. It is an alias of providercfg.Config rather than a copy: the
+// Repo Wiki CLI decodes the same data from stdin, and one struct makes the two
+// structurally identical by construction (audit R6). Its json tags are the wire
+// contract, so a rename here is a wire break either way.
+type ProviderConfig = providercfg.Config
 
 // ModelConfig is the models.dev metadata the Tauri shell resolved for the row.
-type ModelConfig struct {
-	Name             string             `json:"name,omitempty"`
-	API              string             `json:"api,omitempty"`
-	BaseURL          string             `json:"baseUrl,omitempty"`
-	Reasoning        bool               `json:"reasoning,omitempty"`
-	ToolCall         *bool              `json:"toolCall,omitempty"`
-	ThinkingLevelMap map[string]*string `json:"thinkingLevelMap,omitempty"`
-	Input            []string           `json:"input,omitempty"`
-	ContextWindow    int                `json:"contextWindow,omitempty"`
-	MaxTokens        int                `json:"maxTokens,omitempty"`
-	Headers          map[string]string  `json:"headers,omitempty"`
-}
+type ModelConfig = providercfg.ModelConfig
 
 // CommandShell is the session's active shell, chosen by the Tauri shell.
 type CommandShell struct {

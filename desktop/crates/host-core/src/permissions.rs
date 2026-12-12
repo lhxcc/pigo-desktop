@@ -136,20 +136,43 @@ impl PermissionManager {
                 // low-risk grant. Medium preserves the normal approval path.
                 _ => Risk::Medium,
             },
-            name if name.starts_with("mcp_") => Risk::Low,
+            // A remote MCP server runs code we cannot inspect up front, and the MCP
+            // runtime does not forward tool annotations yet. Medium keeps the
+            // normal approval card; a declared risk can narrow or widen it.
+            name if name.starts_with("mcp_") => match declared {
+                Some("low") => Risk::Low,
+                Some("high") => Risk::High,
+                _ => Risk::Medium,
+            },
             _ => Risk::Medium,
         }
     }
 
-    /// The shared contract-mode allowlist. Plan and Goal expose the same
-    /// read/inspect core plus Bash; only their submit tool differs, and that one
-    /// is a sidecar-side tool that never reaches this gate. `new_context` is
-    /// sidecar-side too, and listed so the two sides of the bridge agree.
+    /// Plan is a read-only contract mode: inspection tools only. `Bash` used to
+    /// be in this list, which made "plan mode never writes" a prompt-only
+    /// promise — a shell redirect writes files. `BrowserPreview` and
+    /// `new_context` are sidecar/host-side and never touch the workspace.
     pub fn plan_mode_allows(tool_name: &str) -> bool {
         matches!(
             tool_name,
-            "Read" | "Glob" | "Grep" | "Bash" | "BrowserPreview" | "new_context"
+            "Read" | "Glob" | "Grep" | "BrowserPreview" | "new_context"
         )
+    }
+
+    /// Goal may inspect the workspace while negotiating the contract, so it
+    /// keeps shell access on top of the read-only set; Write/Edit stay denied.
+    pub fn goal_mode_allows(tool_name: &str) -> bool {
+        Self::plan_mode_allows(tool_name) || tool_name == "Bash"
+    }
+
+    /// Contract-mode entry point. Both modes deny Write, Edit and plugin tools;
+    /// only `Bash` differs, because Goal is allowed to run inspection commands.
+    pub fn contract_mode_allows(mode: &str, tool_name: &str) -> bool {
+        if mode == "goal" {
+            Self::goal_mode_allows(tool_name)
+        } else {
+            Self::plan_mode_allows(tool_name)
+        }
     }
 
     /// Auto-decision with an effective permission mode (D115).
@@ -216,7 +239,7 @@ impl PermissionManager {
         // contract modes and the plugin-runtime enforces the per-action
         // restriction at execute time. Without the list the plugin tool
         // stays Plan-denied, exactly as ADR 0052 / ADR 0053 require.
-        if crate::sessions::is_contract_mode(mode) && !Self::plan_mode_allows(tool_name) {
+        if crate::sessions::is_contract_mode(mode) && !Self::contract_mode_allows(mode, tool_name) {
             if tool_name.starts_with("plugin_") {
                 if let Some(actions) = plan_safe_actions {
                     if !actions.is_empty() {
@@ -544,16 +567,38 @@ mod tests {
     }
 
     #[test]
-    fn plan_bash_follows_permission_mode() {
+    fn mcp_tools_keep_the_approval_path() {
+        // No annotation from the MCP runtime yet: the tool must prompt instead
+        // of slipping through as a low-risk grant.
+        assert!(matches!(
+            PermissionManager::tool_risk_with_declared("mcp_github_create_issue", None),
+            Risk::Medium
+        ));
+        assert!(matches!(
+            PermissionManager::tool_risk_with_declared("mcp_github_create_issue", Some("low")),
+            Risk::Low
+        ));
         let pm = PermissionManager::default();
         assert_eq!(
-            pm.evaluate_auto_with_permission_mode("s", "Bash", "plan", "ask", &no_grants()),
+            pm.evaluate_auto_with_permission_mode("s", "mcp_github_create_issue", "agent", "ask", &no_grants()),
             None
         );
         assert_eq!(
-            pm.evaluate_auto_with_permission_mode("s", "Bash", "plan", "auto", &no_grants()),
+            pm.evaluate_auto_with_permission_mode("s", "mcp_github_create_issue", "agent", "auto", &no_grants()),
             Some(PermissionDecision::AllowOnce)
         );
+    }
+
+    #[test]
+    fn plan_mode_denies_bash_in_every_permission_mode() {
+        let pm = PermissionManager::default();
+        for mode in ["ask", "accept-edits", "auto"] {
+            assert_eq!(
+                pm.evaluate_auto_with_permission_mode("s", "Bash", "plan", mode, &no_grants()),
+                Some(PermissionDecision::Deny),
+                "plan + {mode} must deny Bash"
+            );
+        }
     }
 
     #[test]
