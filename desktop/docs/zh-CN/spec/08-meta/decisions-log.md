@@ -4051,3 +4051,67 @@ D193 和 D194。
   兼容别名的形式回归。从五条漂移到十六条是静默发生的；本条目记录为何接受这次
   漂移而不是回滚它。
 - 见 ADR 0256、`04-ux/04-builtin-commands.md` 和 `test/builtin-commands.test.mjs`。
+
+## 2026-12-12 —— 桌面↔CLI 重叠审计收口：哪些共享、哪些保留差异
+
+- 审计报告（`docs/desktop-go-overlap-audit.html`）已通过「Go 侧对齐 host-core」
+  关闭工具契约与技能两项。其余剩余项在此声明，不再作为未决缺陷挂着。
+- **OAuth 刷新归壳侧所有（审计 D6）**。厂商凭据与 refresh token 不进入
+  sidecar。Tauri 壳把它们存放在 `secret:provider:<id>:oauth`；
+  `provider.resolveAuth` 每次请求只返回一个短期 access token，并在距到期 60 秒
+  内先刷新（`oauth.rs` 的 `fresh_credential`），sidecar 通过
+  `LoopConfig.GetAPIKey` 注入。因此长会话不会继续使用启动时铸出的旧 token。
+  `401` 在两端都是终止性的：重试策略
+  （`sidecar/internal/runtime/retry.go`）有意排除 `PROVIDER_UNAUTHORIZED`，
+  与 CLI 的 `TokenSource`（30 秒 leeway、不做 unauthorized 触发的刷新）一致。
+  恢复路径是用户重新登录，而不是静默重试——被撤销的授权不会因为重发请求而修复。
+- **会话存储保持独立，只做单向导入（审计 D7）**。桌面侧权威是 host-core SQLite
+  （索引）加 `<data>/sessions/<id>.jsonl` 记录文件及其 `.revisions.jsonl` 分支；
+  CLI 侧是它自己的存储（默认 `~/.pigo/sessions` JSONL，或其 SQLite 后端）。
+  唯一的桥是桌面导入：`importer.rs` 把 `~/.pigo/sessions/*.jsonl` 作为来源 `pi`，
+  与 Claude Code、Codex、OpenCode 一起扫描，并把消息落成一个新的 host 会话。
+  没有「桌面→CLI」导出，也不承诺往返：桌面的 fork/rewind 是 host 的 revision 与
+  检查点 generation，CLI 有自己的 rewind/分支语义，所以无损双向合并不是受支持
+  的契约。需要 CLI 副本时，用户在 CLI 侧执行 `pigo session export`。
+- **压缩检查点只有一份结构与一套保留量算法（审计 R5）**。
+  `crates/host-core/src/transcripts.rs` 的 `CompactionRecord` 是权威，sidecar 的
+  `compactionRecord` 与 `historyCompaction` 是手工镜像，现由
+  `compaction_record_test.go` 钉住：任一侧改字段名都会失败（`usage` 是 host 独有
+  字段，只有 provider 调用知道它）。原先写在 sidecar 里的小窗口推导已移入
+  `internal/compaction` 的 `compaction.SettingsForWindow`，CLI 与桌面读同一个
+  函数；CLI 在解析出的窗口是真实窗口时继续用 `DefaultCompactionSettings`，桌面
+  按模型窗口取推导值（reserve 上限 16384，保留尾部为可用窗口的三分之一且上限
+  20000，下限 1）。
+- **CLI 与桌面是不同产品面（审计 R3、R4、R7）**。这些差异不互相移植，也不当作
+  缺陷处理：Plan/Goal 仅桌面有（CLI 没有 plan 模式，其 `goal_*` 工具不等于桌面的
+  计划审批流）；host-core 的 `scheduled_tasks` 是唯一持久化调度（CLI 的提醒循环
+  是 CLI-only，不写桌面会读的数据）；子代理与插件按产品面各自实现（桌面把子代理
+  定义上限设为 16、插件工具按声明风险走审批，CLI 两者都没有，因此为某一面写的
+  子代理或插件不承诺在另一面行为一致）。
+
+## 2026-12-12 —— 审计后续项：记忆、shell 标识、provider 结构
+
+- **记忆仍由 host 持有，dream 产物不进入提示词（审计 D5）**。桌面模型上下文由
+  host 会话加 `ProjectMemory` 构成；pigo 记忆根（`$PIGO_HOME/memory`，否则
+  `~/.pigo/memory`）只在回答 `/memory` 的分档计数时被打开。`/dream` 写入同一个
+  根，因此产物在记忆页与 CLI 可见，但它有意不注入桌面提示词：两个记忆来源会争抢
+  窗口，且没有排序规则。`/dream` 完成文案现在说明「结果只在记忆页可见」，避免
+  「整理成功但对话没变」被读成失败。
+- **Bash 回显实际使用的 shell（审计 D9）**。两端各自保留默认档是有意为之：Windows
+  上桌面默认 `windows-powershell`（随包提供，无需额外安装），CLI 则优先使用
+  `PATH` 里的 `bash`，其次 `powershell`，最后 `cmd`。与其强行统一默认值，改为让
+  CLI 每个 `Bash` 结果在 `details.exitCode` 旁带上 `details.shell`（解析出的可执行
+  文件名），桌面侧的工具执行结果本就返回 `commandShellId`。同一条命令用不同解释器
+  这件事从此可见，而不是静默发生。
+- **provider 只保留一份结构（审计 R6）**。`protocol.ProviderConfig` 与
+  `protocol.ModelConfig` 改为 `providercfg.Config` / `providercfg.ModelConfig` 的
+  类型别名，sidecar 与 Repo Wiki CLI 在结构上不可能再漂移；`providerBaseURL`、
+  `resolveAPIStyle` 改为委托 `providercfg.EffectiveBaseURL` / `ResolveAPIStyle`，
+  不再重复实现。`TestProviderConfigContract` 继续逐字段校验线上载荷。
+- **CLI 的 `Skill` 工具与桌面一致，另有两项输出预算对齐（核查后续 4.1/4.2）**。
+  CLI 工具名改为 `Skill`、唯一参数为 `id`（不再是 `skill`/`name`），因此为任一面
+  写的技能、提示词或工具调用示例在另一面同样可用；系统提示里的引导也按同一口径
+  写出工具名与参数名。Read 单行按字符截断到 16,384 并在 rune 边界切分，Grep 默认
+  返回 200 条，两者都与 host-core 一致。Bash 有意保留自己的 30 KB 上限，不采用
+  host-core 的 96 KB + spill 文件：CLI 的结果直接流入终端会话、每回合都要为上下文
+  付费，而桌面可以把完整副本落盘再用一次调用读回。

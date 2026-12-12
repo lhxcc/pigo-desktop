@@ -5002,3 +5002,89 @@ Validation contract: E2E-SIDEBAR-global-pinned-conversations.
   this entry records why it was accepted rather than reverted.
 - See ADR 0256, `04-ux/04-builtin-commands.md`, and
   `test/builtin-commands.test.mjs`.
+
+## 2026-12-12 — Desktop↔CLI overlap audit: what is shared, what stays separate
+
+- The audit (`docs/desktop-go-overlap-audit.html`) closed the tool-contract and
+  skill items by aligning the Go side to host-core. Its remaining items are
+  declared here instead of being carried as open defects.
+- **OAuth refresh stays shell-owned (audit D6).** Vendor credentials and the
+  refresh token never enter the sidecar. The Tauri shell keeps them in
+  `secret:provider:<id>:oauth`; `provider.resolveAuth` answers with one
+  short-lived access token per request, refreshing it when it is within 60s of
+  expiry (`oauth.rs` `fresh_credential`), and the sidecar injects it through
+  `LoopConfig.GetAPIKey`. A long session therefore never sends a token that was
+  minted at launch. A `401` is terminal on both surfaces: the retry policy
+  (`sidecar/internal/runtime/retry.go`) deliberately excludes
+  `PROVIDER_UNAUTHORIZED`, exactly like the CLI's `TokenSource` (30s leeway, no
+  unauthorized-triggered refresh). The recovery path is the user signing in
+  again, not a silent retry loop, because a revoked grant is not repaired by
+  re-sending the request.
+- **Session stores stay separate, with one-way import (audit D7).** The desktop
+  owns host-core SQLite (index) plus `<data>/sessions/<id>.jsonl` transcripts
+  and their `.revisions.jsonl` branches; the CLI owns its own store
+  (`~/.pigo/sessions` JSONL by default, or its SQLite backend). Desktop import
+  is the only bridge: `importer.rs` scans `~/.pigo/sessions/*.jsonl` as source
+  `pi` alongside Claude Code, Codex, and OpenCode, and materializes the messages
+  as a new host session. There is no desktop→CLI export and no round-trip:
+  fork/rewind on the desktop are host revisions and checkpoint generations,
+  while the CLI has its own rewind/branch semantics, so a lossless two-way merge
+  is not a supported contract. Users who want a CLI copy run `pigo session
+  export` from the CLI side.
+- **The compaction checkpoint has one shape and one retention algorithm (audit
+  R5).** `CompactionRecord` in `crates/host-core/src/transcripts.rs` is the
+  authority; the sidecar's `compactionRecord` and `historyCompaction` mirror it
+  by hand and are now pinned by `compaction_record_test.go`, which fails when a
+  field is renamed either way (`usage` is host-only: only the provider call
+  knows it). The small-window derivation that used to live inside the sidecar is
+  now `compaction.SettingsForWindow` in `internal/compaction`, so the CLI and the
+  desktop read the same function; the CLI keeps
+  `DefaultCompactionSettings` when its resolved window is a real one, and the
+  desktop asks for the per-model derivation (reserve capped at 16384, kept tail
+  at a third of the usable window capped at 20000, floor of 1).
+- **CLI and desktop are different product surfaces (audit R3, R4, R7).** Do not
+  port these across, and do not treat a difference here as a defect: Plan/Goal
+  is desktop-only (the CLI has no plan mode and its `goal_*` tools are not the
+  desktop's plan-approval flow); `scheduled_tasks` in host-core is the only
+  persisted scheduler (the CLI's reminder loop is CLI-only and stores nothing
+  the desktop reads); subagents and plugins are per-surface (the desktop caps
+  subagent definitions at 16 and gates plugin tools through declared risk, while
+  the CLI derives neither, so a subagent or plugin authored for one surface is
+  not expected to behave identically on the other).
+
+## 2026-12-12 — Audit follow-ups: memory, shell identity, provider struct
+
+- **Memory stays host-owned; a dream pass does not enter the prompt (audit
+  D5).** The desktop model context is built from the host session plus
+  `ProjectMemory`; the pigo memory root (`$PIGO_HOME/memory`, else
+  `~/.pigo/memory`) is opened only to answer `/memory` with its per-scope counts.
+  `/dream` writes into that same root, so its output is visible on the Memory
+  page and in the CLI, but it is deliberately not injected into the desktop
+  prompt: two memory sources would compete for the window with no rule for
+  ranking them. The `/dream` completion message now says the result is visible on
+  the Memory page only, so an unchanged conversation does not read as a failure.
+- **Bash names the shell that ran it (audit D9).** The two surfaces keep their
+  own defaults on purpose: the desktop defaults to `windows-powershell` on
+  Windows (a shipped shell that needs no extra install), while the CLI prefers a
+  `bash` on `PATH`, then `powershell`, then `cmd`. Instead of forcing one
+  default on both, every CLI `Bash` result carries `details.shell` (the resolved
+  executable name) next to `details.exitCode`, and the desktop already returns
+  `commandShellId` on its tool-execution result. Same command, different
+  interpreter is now visible instead of silent.
+- **One provider struct, not two (audit R6).** `protocol.ProviderConfig` and
+  `protocol.ModelConfig` are now type aliases of `providercfg.Config` /
+  `providercfg.ModelConfig`, so the sidecar and the Repo Wiki CLI cannot drift
+  structurally; `providerBaseURL` and `resolveAPIStyle` delegate to
+  `providercfg.EffectiveBaseURL` / `ResolveAPIStyle` instead of re-implementing
+  them. `TestProviderConfigContract` keeps asserting the wire payload field by
+  field.
+- **The CLI's `Skill` tool matches the desktop, and two output budgets align
+  (verification follow-up 4.1/4.2).** The CLI tool is `Skill` with one `id`
+  parameter (not `skill`/`name`), so a skill, prompt, or tool-call example
+  written for either surface resolves on the other; its system-prompt guidance
+  names the tool and parameter the same way. Read clips a single line at 16,384
+  characters on a rune boundary and Grep defaults to 200 matches, both matching
+  host-core. Bash deliberately keeps its own 30 KB cap instead of host-core's
+  96 KB + spill file: the CLI streams results straight into a terminal session
+  that pays context on every turn, while the desktop can spill a full copy to
+  disk and read it back with a follow-up call.
