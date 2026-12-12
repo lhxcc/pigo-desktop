@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/desktop",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "desktopName": "pigo-desktop.desktop",
   "private": true,
   "description": "pigo-desktop renderer + Tauri shell (the desktop app)",

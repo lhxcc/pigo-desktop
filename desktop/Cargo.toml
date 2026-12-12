@@ -5,7 +5,7 @@ resolver = "2"
 [workspace.package]
 edition = "2021"
 license = "LGPL-3.0-or-later"
-version = "0.15.0"
+version = "0.16.0"
 
 # The Tauri shell depends on published crates.io releases: `tauri` 2.12.1
 # (resolving to 2.12.2), `tauri-build` 2.7.1 and `tauri-utils` 2.10.1. `tauri`

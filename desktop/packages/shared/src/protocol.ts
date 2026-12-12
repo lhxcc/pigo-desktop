@@ -5,7 +5,7 @@ export const SCHEMA_VERSION = 17 as const;
 // directory, executable and shortcut would make NSIS close the other app).
 export const APP_ID = "com.pi-agent-go.desktop";
 export const APP_NAME = "pigo-desktop";
-export const APP_VERSION = "0.14.9";
+export const APP_VERSION = "0.16.0";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
