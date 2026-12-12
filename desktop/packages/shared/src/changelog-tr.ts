@@ -2,6 +2,22 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    "version": "0.16.0",
+    "date": "2026-12-12",
+    "highlights": [
+      "Zamanlanmış görevler bu makinede çalışır: auto modundaki görevler kendi saatinde tetiklenir, her görev elle de başlatılabilir.",
+      "Plan modu salt okunur kalır ve MCP araç çağrısı, aracın bildirdiği risk düzeyine göre çalışmadan önce onaylanır.",
+      "Kabuk, host ve ajan tek bir protokol sürümünde kalır; sidecar sürümü uyuşmazsa belirgin bir protokol hatası bildirilir.",
+      "Projeyi işinizi kaybetmeden silin: yalnızca oturumları, bağlı görevleri ve proje belleği kaldırılır, diskteki dosyalara dokunulmaz.",
+      "Birden fazla mantıksal proje aynı klasörü gösterebilir ve @ dosya menüsü grubun tüm köklerine ulaşır.",
+      "Uzun oturumlar bağlam penceresinde kalır: araç sonuçları sıkıştırılır, aşırı büyük çıktı diske taşınır ve pencere taşmadan önce kırpılır.",
+      "Bağlam penceresi oturuma bağlı modeli izler; önceki bir modelin yazdığı geçmiş de kendi modeline göre hesaplanır.",
+      "Repo Wiki panelinde depoyu keşfedin; yerel indeks motoru, CLI ve MCP hizmeti destekler, eğik çizgi komut ad alanları katlanabilir.",
+      "Eklentilerin sağladığı beceriler etkin beceri kataloğuna girer ve CLI araç sözleşmesi host-core beceri anlamıyla hizalanır.",
+      "pigo CLI macOS paketine dahil edildi ve TLS arka ucu olmadığı için başarısız olan HTTPS istekleri düzeltildi.",
+    ],
+  },
+  {
     "version": "0.14.9",
     "date": "2026-09-19",
     "highlights": [

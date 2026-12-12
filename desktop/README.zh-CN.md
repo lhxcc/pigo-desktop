@@ -565,7 +565,7 @@ PI-Desktop 在此基础上增加了：
 
 PI-Desktop 目前仍处于 Early Preview，并在高频迭代。
 
-当前 **0.14.x** 已包含：
+当前 **0.16.x** 已包含：
 
 - Desktop Shell
 - Streaming Agent Runtime
@@ -573,9 +573,11 @@ PI-Desktop 目前仍处于 Early Preview，并在高频迭代。
 - 权限感知的 Workspace Tools
 - Project / Session 管理
 - Session Import
-- Local MCP Control
+- Local MCP Control（工具级审批）
 - MCP / Skills / Subagents
 - Background Delegation
+- 定时任务
+- Repo Wiki
 - 多 Provider 模型配置
 - Plugins 与 Marketplace
 - Context Checkpoints

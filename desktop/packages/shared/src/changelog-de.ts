@@ -2,6 +2,22 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
+    "version": "0.16.0",
+    "date": "2026-12-12",
+    "highlights": [
+      "Geplante Aufgaben laufen auf diesem Rechner: Aufgaben im Auto-Modus starten zu ihrer Zeit, und jede Aufgabe lässt sich weiterhin von Hand auslösen.",
+      "Der Plan-Modus bleibt schreibgeschützt, und ein MCP-Tool-Aufruf wird vor der Ausführung freigegeben – pro Tool nach der angegebenen Risikostufe.",
+      "Shell, Host und Agent bleiben auf einer Protokollversion; passt ein Sidecar-Build nicht, erscheint ein klarer Protokollfehler.",
+      "Projekte löschen, ohne Arbeit zu verlieren: entfernt werden nur Sitzungen, gebundene Aufgaben und Projekt-Memory, Dateien auf der Platte bleiben unangetastet.",
+      "Mehrere logische Projekte können auf denselben Ordner zeigen, und das @-Dateimenü erreicht alle Wurzeln der Gruppe.",
+      "Lange Sitzungen bleiben im Kontextfenster: Tool-Ergebnisse werden komprimiert, übergroße Ausgaben auf die Platte ausgelagert und vor dem Überlaufen wird gekürzt.",
+      "Das Kontextfenster folgt dem an die Sitzung gebundenen Modell, auch für Verlauf, den ein früheres Modell geschrieben hat.",
+      "Repositories im Repo-Wiki-Panel erkunden – mit lokalem Index-Engine, CLI und MCP-Dienst; Slash-Command-Namensräume lassen sich im Launcher einklappen.",
+      "Von Plugins bereitgestellte Skills erscheinen im aktiven Skill-Katalog, und der CLI-Tool-Vertrag entspricht der Skill-Semantik von host-core.",
+      "Die pigo-CLI liegt im macOS-Paket bei, und HTTPS-Anfragen ohne TLS-Backend schlagen nicht mehr fehl.",
+    ],
+  },
+  {
     "version": "0.14.9",
     "date": "2026-09-19",
     "highlights": [

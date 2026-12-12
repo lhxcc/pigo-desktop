@@ -29,6 +29,22 @@ export type ChangelogEntry = {
 
 const enEntries: ChangelogEntry[] = [
   {
+    version: "0.16.0",
+    date: "2026-12-12",
+    highlights: [
+      "Run scheduled tasks on this machine: tasks in auto mode fire on their own timer, and every task can still be triggered by hand.",
+      "Keep Plan mode read-only and approve an MCP tool call before it runs, at the risk level each tool declares.",
+      "Keep the shell, host, and agent on one protocol version, and report a clear protocol error when a sidecar build does not match.",
+      "Delete a project without losing work: only its sessions, bound tasks, and project memory are removed, and files on disk stay untouched.",
+      "Point several logical projects at one folder, and reach every root of the group from the @ file menu.",
+      "Keep long sessions inside the context window with compressed tool results, oversized output spilled to disk, and a trim before the window overflows.",
+      "Make the context window follow the model bound to the session, including history that an earlier model wrote.",
+      "Explore a repository in the Repo Wiki panel, backed by a local index engine, CLI, and MCP service, and fold slash-command namespaces in the launcher.",
+      "Bring plugin-provided skills into the active skill catalog, and align the CLI tool contract with host-core skill semantics.",
+      "Ship the pigo CLI inside the macOS bundle, and fix HTTPS requests that failed without a TLS backend.",
+    ],
+  },
+  {
     version: "0.14.9",
     date: "2026-09-19",
     highlights: [
@@ -769,6 +785,22 @@ const enEntries: ChangelogEntry[] = [
 
 const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "0.16.0",
+    date: "2026-12-12",
+    highlights: [
+      "定时任务在本机按计划自动运行：auto 模式的任务到点自行触发，也可以随时手动执行。",
+      "Plan 模式保持只读，MCP 工具调用先审批再执行，并按每个工具声明的影响等级逐个确认。",
+      "外壳、host 与 agent 统一使用同一协议版本，sidecar 版本不匹配时直接报出明确的协议错误。",
+      "删除项目不再担心丢文件：只清理该项目的会话、绑定任务与项目记忆，磁盘上的文件一律保留。",
+      "多个逻辑项目可指向同一文件夹，@ 文件菜单可覆盖整个项目组的所有根目录。",
+      "长会话更稳地落在上下文窗口内：工具结果自动压缩、超大输出落盘、接近上限前先做兜底裁剪。",
+      "上下文窗口跟随会话绑定的模型，历史消息也按各自实际使用的模型计算归属。",
+      "新增 Repo Wiki 面板，由本地索引引擎、CLI 与 MCP 服务支撑；斜杠命令支持按命名空间折叠。",
+      "插件提供的技能进入活动技能目录，CLI 工具契约与 host-core 的技能语义对齐。",
+      "macOS 安装包内置 pigo CLI，并修复缺少 TLS 后端导致的 HTTPS 请求失败。",
+    ],
+  },
+  {
     version: "0.14.9",
     date: "2026-09-19",
     highlights: [
@@ -1507,6 +1539,22 @@ const zhCNEntries: ChangelogEntry[] = [
 ];
 
 const zhTWEntries: ChangelogEntry[] = [
+  {
+    version: "0.16.0",
+    date: "2026-12-12",
+    highlights: [
+      "排程任務在本機按計畫自動執行：auto 模式的任務到點自行觸發，也可隨時手動執行。",
+      "Plan 模式維持唯讀，MCP 工具呼叫先審批再執行，並依每個工具宣告的影響等級逐項確認。",
+      "外殼、host 與 agent 統一使用同一協定版本，sidecar 版本不符時直接回報明確的協定錯誤。",
+      "刪除專案不再擔心遺失檔案：只清理該專案的工作階段、綁定任務與專案記憶，磁碟上的檔案一律保留。",
+      "多個邏輯專案可指向同一資料夾，@ 檔案選單可涵蓋整個專案群組的所有根目錄。",
+      "長工作階段更穩定地落在上下文視窗內：工具結果自動壓縮、超大輸出落盤、接近上限前先做緊急裁剪。",
+      "上下文視窗跟隨工作階段綁定的模型，歷史訊息也依各自實際使用的模型計算歸屬。",
+      "新增 Repo Wiki 面板，由本機索引引擎、CLI 與 MCP 服務支撐；斜線指令支援依命名空間折疊。",
+      "外掛提供的技能進入使用中的技能目錄，CLI 工具契約與 host-core 的技能語意對齊。",
+      "macOS 安裝包內建 pigo CLI，並修正缺少 TLS 後端造成的 HTTPS 請求失敗。",
+    ],
+  },
   {
     version: "0.14.9",
     date: "2026-09-19",

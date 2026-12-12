@@ -2,6 +2,22 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const frEntries: ChangelogEntry[] = [
   {
+    "version": "0.16.0",
+    "date": "2026-12-12",
+    "highlights": [
+      "Les tâches planifiées s'exécutent sur cette machine : les tâches en mode auto se déclenchent à leur heure, et chacune reste lançable à la main.",
+      "Le mode Plan reste en lecture seule, et chaque appel d'outil MCP est approuvé avant exécution, selon le niveau de risque déclaré.",
+      "La coque, l'hôte et l'agent partagent une même version de protocole, et un sidecar incompatible affiche une erreur de protocole explicite.",
+      "Supprimez un projet sans perdre de travail : seuls ses sessions, tâches liées et mémoire de projet sont supprimés, les fichiers du disque restent intacts.",
+      "Plusieurs projets logiques peuvent pointer vers un même dossier, et le menu de fichiers @ atteint toutes les racines du groupe.",
+      "Les longues sessions tiennent dans la fenêtre de contexte : les résultats d'outils sont compressés, les sorties énormes basculent sur disque et un rognage intervient avant le débordement.",
+      "La fenêtre de contexte suit le modèle lié à la session, y compris l'historique écrit par un modèle précédent.",
+      "Explorez un dépôt dans le panneau Repo Wiki, avec moteur d'index, CLI et service MCP locaux, et repliez les espaces de noms des commandes slash.",
+      "Les skills fournies par les plugins rejoignent le catalogue de skills actives, et le contrat d'outils de la CLI s'aligne sur la sémantique des skills de host-core.",
+      "La CLI pigo est incluse dans le paquet macOS, et les requêtes HTTPS qui échouaient sans backend TLS fonctionnent.",
+    ],
+  },
+  {
     "version": "0.14.9",
     "date": "2026-09-19",
     "highlights": [
