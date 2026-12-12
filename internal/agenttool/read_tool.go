@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/smallnest/pigo/internal/agentcore"
 )
@@ -20,9 +21,10 @@ import (
 // (protects the model's context from huge files). Callers page with offset.
 const readToolMaxLines = 2000
 
-// readToolMaxLineLen caps how many bytes of a single line are returned; longer
-// lines are truncated with a marker.
-const readToolMaxLineLen = 2000
+// readToolMaxLineLen caps how many characters of a single line are returned;
+// longer lines are cut on a rune boundary and marked. Matches host-core's
+// MAX_LINE_CHARS so both surfaces clip the same minified one-liners (audit 4.2).
+const readToolMaxLineLen = 16_384
 
 // scanBufInit is the initial per-line scanner buffer (it grows on demand up to
 // the max). readScanBufMax is generous — a read may page through a file with
@@ -61,7 +63,8 @@ type ReadTool struct {
 type readToolArgs struct {
 	// Path is the file to read, relative to Root (or absolute within Root).
 	Path string `json:"path"`
-	// Offset is the 1-based line to start reading from. 0/1 both mean line 1.
+	// Offset is the 0-based line index to start reading from (0 = first line),
+	// matching host-core's Read contract.
 	Offset int `json:"offset,omitempty"`
 	// Limit is the maximum number of lines to return. 0 means the default cap.
 	Limit int `json:"limit,omitempty"`
@@ -82,7 +85,7 @@ func (t *ReadTool) Schema() json.RawMessage {
   "type": "object",
   "properties": {
     "path":   {"type": "string", "description": "File path to read, relative to the workspace root."},
-    "offset": {"type": "integer", "description": "1-based line number to start from.", "minimum": 0},
+    "offset": {"type": "integer", "description": "0-based line index to start from (0 = first line).", "minimum": 0},
     "limit":  {"type": "integer", "description": "Maximum number of lines to return.", "minimum": 0}
   },
   "required": ["path"],
@@ -141,12 +144,13 @@ func (t *ReadTool) Execute(ctx context.Context, id string, args json.RawMessage,
 	return agentcore.AgentToolResult{Content: agentcore.ContentList{agentcore.NewTextContent(text)}}, nil
 }
 
-// readNumbered reads lines from r starting at 1-based offset, returning at most
-// limit lines (capped at readToolMaxLines), each prefixed with its line number.
-// The bool reports whether the output was truncated by the cap.
+// readNumbered reads lines from r after skipping the first offset lines (a
+// 0-based index), returning at most limit lines (capped at readToolMaxLines),
+// each prefixed with its 1-based line number. The bool reports whether the
+// output was truncated by the cap.
 func readNumbered(r io.Reader, offset, limit int) (string, bool) {
-	if offset < 1 {
-		offset = 1
+	if offset < 0 {
+		offset = 0
 	}
 	max := limit
 	if max <= 0 || max > readToolMaxLines {
@@ -161,7 +165,7 @@ func readNumbered(r io.Reader, offset, limit int) (string, bool) {
 	truncated := false
 	for sc.Scan() {
 		lineNo++
-		if lineNo < offset {
+		if lineNo <= offset {
 			continue
 		}
 		if emitted >= max {
@@ -169,11 +173,26 @@ func readNumbered(r io.Reader, offset, limit int) (string, bool) {
 			break
 		}
 		line := sc.Text()
-		if len(line) > readToolMaxLineLen {
-			line = line[:readToolMaxLineLen] + "… (line truncated)"
+		if utf8.RuneCountInString(line) > readToolMaxLineLen {
+			line = truncateRunes(line, readToolMaxLineLen) + "… (line truncated)"
 		}
 		fmt.Fprintf(&b, "%6d\t%s\n", lineNo, line)
 		emitted++
 	}
 	return b.String(), truncated
+}
+
+// truncateRunes returns the first n characters of s without splitting a rune.
+func truncateRunes(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	count := 0
+	for index := range s {
+		if count == n {
+			return s[:index]
+		}
+		count++
+	}
+	return s
 }

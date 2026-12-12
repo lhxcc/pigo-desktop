@@ -38,6 +38,27 @@ func TestBashToolSuccess(t *testing.T) {
 	if !ok || details["exitCode"] != 0 {
 		t.Errorf("expected exitCode 0, details = %+v", res.Details)
 	}
+	// audit D9: the result names the shell that ran, because the CLI's default
+	// differs from the desktop's (bash first here, Windows PowerShell there).
+	if shell, _ := details["shell"].(string); shell == "" {
+		t.Errorf("expected the resolved shell in details, got %+v", res.Details)
+	}
+}
+
+func TestShellNameIsTheExecutableBase(t *testing.T) {
+	// audit D9: the reported shell must be a stable name, not an absolute path
+	// that differs per machine.
+	cases := map[string]string{
+		"/bin/bash": "bash",
+		"bash":      "bash",
+		"cmd":       "cmd",
+		"":          "",
+	}
+	for input, want := range cases {
+		if got := shellName(input); got != want {
+			t.Errorf("shellName(%q) = %q, want %q", input, got, want)
+		}
+	}
 }
 
 func TestBashToolNonZeroExitIsError(t *testing.T) {

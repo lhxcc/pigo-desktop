@@ -187,3 +187,29 @@ func TestDefaultCompactionSettings(t *testing.T) {
 		t.Fatal("default settings should be enabled")
 	}
 }
+
+// TestSettingsForWindowKeepsSmallWindowsUsable pins the derivation the desktop
+// sidecar uses: a tiny window must not leave a non-positive budget or a
+// retained tail larger than the whole window.
+func TestSettingsForWindowKeepsSmallWindowsUsable(t *testing.T) {
+	if settings := SettingsForWindow(0); settings.Enabled {
+		t.Fatalf("unknown window enabled compaction: %#v", settings)
+	}
+	settings := SettingsForWindow(1200)
+	if !settings.Enabled || settings.ReserveTokens != 600 || settings.KeepRecentTokens != 200 {
+		t.Fatalf("settings = %#v", settings)
+	}
+	for _, window := range []int{2, 6, 100} {
+		got := SettingsForWindow(window)
+		if !got.Enabled || got.ReserveTokens <= 0 || got.KeepRecentTokens <= 0 {
+			t.Fatalf("window %d: %#v", window, got)
+		}
+		if got.KeepRecentTokens > window-got.ReserveTokens {
+			t.Fatalf("window %d retains more than it can: %#v", window, got)
+		}
+	}
+	// A real window keeps the pi defaults.
+	if got := SettingsForWindow(200_000); got != DefaultCompactionSettings {
+		t.Fatalf("large window = %#v, want %#v", got, DefaultCompactionSettings)
+	}
+}

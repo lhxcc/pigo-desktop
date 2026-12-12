@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -20,11 +21,13 @@ import (
 	"github.com/smallnest/pigo/internal/agentcore"
 )
 
-// bashDefaultTimeout bounds a command that does not specify one.
-const bashDefaultTimeout = 2 * time.Minute
+// bashDefaultTimeout bounds a command that does not specify one. host-core uses
+// the same 60 s default (DEFAULT_BASH_TIMEOUT_MS).
+const bashDefaultTimeout = 60 * time.Second
 
-// bashMaxTimeout caps any requested timeout.
-const bashMaxTimeout = 10 * time.Minute
+// bashMaxTimeout caps any requested timeout. host-core's MAX_BASH_TIMEOUT_MS is
+// six hours.
+const bashMaxTimeout = 6 * time.Hour
 
 // bashMaxOutputBytes caps how many bytes of combined stdout/stderr the bash tool
 // returns to the model. A single command can emit megabytes (build logs, a big
@@ -90,13 +93,25 @@ type BashTool struct {
 type bashToolArgs struct {
 	// Command is the shell command line to run.
 	Command string `json:"command"`
-	// TimeoutMs optionally overrides the default timeout (milliseconds).
-	TimeoutMs int `json:"timeout_ms,omitempty"`
+	// TimeoutMs optionally overrides the default timeout (milliseconds). This is
+	// host-core's parameter name.
+	TimeoutMs int `json:"timeoutMs,omitempty"`
+	// TimeoutMsLegacy keeps the old snake_case spelling working.
+	TimeoutMsLegacy int `json:"timeout_ms,omitempty"`
 	// RunInBackground detaches the command from the turn: it keeps running after
 	// Execute returns, and its output is drained later via bash_output. A
 	// background command has no default timeout (so dev servers/watchers run
 	// indefinitely); timeout_ms still caps it if given.
 	RunInBackground bool `json:"run_in_background,omitempty"`
+}
+
+// timeoutMs returns the requested timeout in milliseconds, preferring the
+// host-core spelling over the legacy snake_case alias.
+func (a bashToolArgs) timeoutMs() int {
+	if a.TimeoutMs > 0 {
+		return a.TimeoutMs
+	}
+	return a.TimeoutMsLegacy
 }
 
 // Name implements AgentTool.
@@ -119,7 +134,8 @@ func (t *BashTool) Schema() json.RawMessage {
   "type": "object",
   "properties": {
     "command":    {"type": "string", "description": "Shell command line to run."},
-    "timeout_ms": {"type": "integer", "description": "Timeout in milliseconds (capped at 10 minutes). Ignored in background unless set.", "minimum": 0},
+    "timeoutMs": {"type": "integer", "description": "Timeout in milliseconds (default 60000, capped at 6 hours). Ignored in background unless set.", "minimum": 0},
+    "timeout_ms": {"type": "integer", "description": "Deprecated alias of timeoutMs.", "minimum": 0},
     "run_in_background": {"type": "boolean", "description": "Run detached and return immediately with a bash_id; drain output with bash_output, stop with kill_bash."}
   },
   "required": ["command"],
@@ -276,8 +292,8 @@ func (t *BashTool) Execute(ctx context.Context, id string, args json.RawMessage,
 	}
 
 	timeout := bashDefaultTimeout
-	if a.TimeoutMs > 0 {
-		timeout = time.Duration(a.TimeoutMs) * time.Millisecond
+	if ms := a.timeoutMs(); ms > 0 {
+		timeout = time.Duration(ms) * time.Millisecond
 	}
 	if timeout > bashMaxTimeout {
 		timeout = bashMaxTimeout
@@ -336,15 +352,26 @@ func (t *BashTool) Execute(ctx context.Context, id string, args json.RawMessage,
 		}
 		return agentcore.AgentToolResult{
 				Content: agentcore.ContentList{agentcore.NewTextContent(output)},
-				Details: map[string]any{"exitCode": exitCode},
+				Details: map[string]any{"exitCode": exitCode, "shell": shellName(shell)},
 			},
 			fmt.Errorf("bash: command exited with code %d\n%s", exitCode, output)
 	}
 
 	return agentcore.AgentToolResult{
 		Content: agentcore.ContentList{agentcore.NewTextContent(output)},
-		Details: map[string]any{"exitCode": 0},
+		Details: map[string]any{"exitCode": 0, "shell": shellName(shell)},
 	}, nil
+}
+
+// shellName is the resolved shell's executable name. The CLI's default shell
+// differs per platform (bash first on Windows) where the desktop defaults to
+// Windows PowerShell, so every Bash result names the shell that actually ran
+// (audit D9) instead of leaving the difference invisible.
+func shellName(shell string) string {
+	if base := filepath.Base(shell); base != "" && base != "." {
+		return base
+	}
+	return shell
 }
 
 // startBackground launches the command detached from the turn context and
@@ -361,8 +388,8 @@ func (t *BashTool) startBackground(a bashToolArgs) (agentcore.AgentToolResult, e
 
 	var jobCtx context.Context
 	var cancel context.CancelFunc
-	if a.TimeoutMs > 0 {
-		timeout := time.Duration(a.TimeoutMs) * time.Millisecond
+	if ms := a.timeoutMs(); ms > 0 {
+		timeout := time.Duration(ms) * time.Millisecond
 		if timeout > bashMaxTimeout {
 			timeout = bashMaxTimeout
 		}

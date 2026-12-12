@@ -35,6 +35,42 @@ var DefaultCompactionSettings = CompactionSettings{
 	KeepRecentTokens: 20000,
 }
 
+// SettingsForWindow derives compaction thresholds that stay meaningful for both
+// tiny and large model windows. The defaults assume a real window; a small one
+// must not leave a negative usable budget or a retained tail larger than the
+// whole window. This is the single implementation of that derivation: the
+// desktop sidecar asks for it per model window instead of keeping its own copy
+// (audit R5), and the CLI keeps DefaultCompactionSettings when the window it
+// resolved is a real one.
+func SettingsForWindow(contextWindow int) CompactionSettings {
+	if contextWindow <= 0 {
+		return CompactionSettings{}
+	}
+	reserve := contextWindow / 2
+	if reserve > DefaultCompactionSettings.ReserveTokens {
+		reserve = DefaultCompactionSettings.ReserveTokens
+	}
+	if reserve < 1 {
+		reserve = 1
+	}
+	usable := contextWindow - reserve
+	if usable < 1 {
+		usable = 1
+	}
+	keep := usable / 3
+	if keep > DefaultCompactionSettings.KeepRecentTokens {
+		keep = DefaultCompactionSettings.KeepRecentTokens
+	}
+	if keep < 1 {
+		keep = 1
+	}
+	return CompactionSettings{
+		Enabled:          true,
+		ReserveTokens:    reserve,
+		KeepRecentTokens: keep,
+	}
+}
+
 // estimatedImageChars is the fixed character budget attributed to an image
 // block, matching pi's ESTIMATED_IMAGE_CHARS.
 const estimatedImageChars = 4800

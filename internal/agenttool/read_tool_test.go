@@ -63,7 +63,8 @@ func TestReadToolOffsetLimit(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 	tool := &ReadTool{Root: dir}
-	res, _ := runRead(t, tool, map[string]any{"path": "rows.txt", "offset": 3, "limit": 2})
+	// offset is a 0-based line index, so 2 starts at line 3 (host-core contract).
+	res, _ := runRead(t, tool, map[string]any{"path": "rows.txt", "offset": 2, "limit": 2})
 	text := resultText(res)
 	// Should include line numbers 3 and 4, not 1,2,5.
 	if !strings.Contains(text, "3\trow") || !strings.Contains(text, "4\trow") {

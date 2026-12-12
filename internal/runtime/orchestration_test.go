@@ -356,7 +356,7 @@ func TestFormatSkillsForPrompt(t *testing.T) {
 	if strings.Contains(out, "secret") {
 		t.Errorf("disabled skill must be excluded:\n%s", out)
 	}
-	if !strings.Contains(out, "Use the read tool to load a skill's file") {
+	if !strings.Contains(out, "Use the Skill tool (parameter `id`) to load a skill's instructions") {
 		t.Errorf("guidance preamble missing:\n%s", out)
 	}
 }
@@ -433,33 +433,23 @@ func TestLoadSkillsDir(t *testing.T) {
 	}
 }
 
-// TestSkillSubAgentSpec verifies a skill materializes as a sub-agent whose
-// system prompt is the body, whose tools are filtered by allowed-tools, and
-// whose description is surfaced.
-func TestSkillSubAgentSpec(t *testing.T) {
+// TestSkillIsDocumentStyle pins the desktop-aligned shape (audit R2): a skill
+// is metadata plus a markdown body, listed in the prompt and loaded on demand
+// through the `skill` tool — never materialized as a per-skill sub-agent.
+func TestSkillIsDocumentStyle(t *testing.T) {
 	sk := &Skill{
-		Frontmatter: SkillFrontmatter{Name: "reader", Description: "reads", AllowedTools: []string{"read"}},
+		Frontmatter: SkillFrontmatter{Name: "reader", Description: "reads"},
 		Body:        "you read files",
 	}
-	tools := []agentcore.AgentTool{execTool{name: "read"}, execTool{name: "write"}, execTool{name: "bash"}}
-	var gotTools []agentcore.AgentTool
-	spec := sk.SubAgentSpec(tools, func(resolved []agentcore.AgentTool) RunConfig {
-		gotTools = resolved
-		return RunConfig{}
-	})
-	if spec.Name != "reader" || spec.Description != "reads" {
-		t.Errorf("spec identity = %q/%q", spec.Name, spec.Description)
+	out := FormatSkillsForPrompt([]*Skill{sk})
+	if !strings.Contains(out, "<name>reader</name>") || !strings.Contains(out, "reads") {
+		t.Fatalf("skills prompt must list name and description, got %q", out)
 	}
-	if spec.SystemPrompt != "you read files" {
-		t.Errorf("spec system prompt = %q", spec.SystemPrompt)
+	if strings.Contains(out, "you read files") {
+		t.Fatal("skills prompt must not inline the body (progressive disclosure)")
 	}
-	if len(spec.Tools) != 1 || spec.Tools[0].Name() != "read" {
-		t.Errorf("allowed-tools filter failed, spec tools = %v", spec.Tools)
-	}
-	// NewRunConfig passes the resolved (filtered) tool set to the factory.
-	spec.NewRunConfig()
-	if len(gotTools) != 1 || gotTools[0].Name() != "read" {
-		t.Errorf("factory received %v, want [read]", gotTools)
+	if !strings.Contains(out, "Skill tool") {
+		t.Fatalf("skills prompt must point at the Skill tool, got %q", out)
 	}
 }
 

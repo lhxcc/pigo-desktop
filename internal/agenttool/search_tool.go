@@ -24,6 +24,10 @@ import (
 // so a broad query cannot flood the model's context.
 const searchMaxResults = 1000
 
+// searchDefaultHeadLimit is what Grep returns when the caller gives no
+// headLimit, matching host-core's GREP_DEFAULT_HEAD_LIMIT (audit R1/4.2).
+const searchDefaultHeadLimit = 200
+
 // gitignore is a minimal .gitignore matcher. It supports the common subset:
 // blank lines and #-comments are skipped; a leading "/" anchors to the root;
 // a trailing "/" matches directories only; "!" negation re-includes; and plain
@@ -149,8 +153,32 @@ type grepToolArgs struct {
 	Pattern string `json:"pattern"`
 	// Path optionally scopes the search to a subdirectory (relative to Root).
 	Path string `json:"path,omitempty"`
-	// Glob optionally filters files by base-name glob (e.g. "*.go").
+	// Include filters files by base-name glob (e.g. "*.go"). This is host-core's
+	// Grep parameter name.
+	Include string `json:"include,omitempty"`
+	// Glob is kept as an alias of Include so existing CLI prompts keep working.
 	Glob string `json:"glob,omitempty"`
+	// CaseInsensitive makes the pattern match case-insensitively.
+	CaseInsensitive bool `json:"caseInsensitive,omitempty"`
+	// OutputMode is one of content | filesWithMatches | count.
+	OutputMode string `json:"outputMode,omitempty"`
+	// HeadLimit caps the number of matches (default and max: searchMaxResults).
+	HeadLimit int `json:"headLimit,omitempty"`
+}
+
+// grepOutputModes normalizes the accepted outputMode spellings. host-core takes
+// `content | filesWithMatches | count` and tolerates the kebab-case variant.
+func grepOutputMode(raw string) (string, bool) {
+	switch strings.TrimSpace(raw) {
+	case "", "content":
+		return "content", true
+	case "filesWithMatches", "files_with_matches", "files-with-matches":
+		return "filesWithMatches", true
+	case "count":
+		return "count", true
+	default:
+		return "", false
+	}
 }
 
 func (t *GrepTool) Name() string { return "grep" }
@@ -167,7 +195,11 @@ func (t *GrepTool) Schema() json.RawMessage {
   "properties": {
     "pattern": {"type": "string", "description": "Regular expression to search for."},
     "path":    {"type": "string", "description": "Subdirectory to scope the search to (relative to the workspace root)."},
-    "glob":    {"type": "string", "description": "Filter files by base-name glob, e.g. *.go."}
+    "include": {"type": "string", "description": "Filter files by base-name glob, e.g. *.go."},
+    "caseInsensitive": {"type": "boolean", "description": "Match case-insensitively."},
+    "outputMode": {"type": "string", "description": "content (default), filesWithMatches, or count.", "enum": ["content", "filesWithMatches", "count"]},
+    "headLimit": {"type": "integer", "description": "Maximum number of matches to return.", "minimum": 0},
+    "glob":    {"type": "string", "description": "Deprecated alias of include."}
   },
   "required": ["pattern"],
   "additionalProperties": false
@@ -182,9 +214,27 @@ func (t *GrepTool) Execute(ctx context.Context, id string, args json.RawMessage,
 	if a.Pattern == "" {
 		return errorResult("grep: pattern is required"), nil
 	}
-	re, err := regexp.Compile(a.Pattern)
+	compilePattern := a.Pattern
+	if a.CaseInsensitive {
+		compilePattern = "(?i)" + compilePattern
+	}
+	re, err := regexp.Compile(compilePattern)
 	if err != nil {
 		return errorResult(fmt.Sprintf("grep: invalid pattern: %v", err)), nil
+	}
+	mode, ok := grepOutputMode(a.OutputMode)
+	if !ok {
+		return errorResult(fmt.Sprintf("grep: unknown outputMode %q (content | filesWithMatches | count)", a.OutputMode)), nil
+	}
+	headLimit := a.HeadLimit
+	if headLimit <= 0 {
+		headLimit = searchDefaultHeadLimit
+	} else if headLimit > searchMaxResults {
+		headLimit = searchMaxResults
+	}
+	include := strings.TrimSpace(a.Include)
+	if include == "" {
+		include = strings.TrimSpace(a.Glob)
 	}
 	root, err := guardOrRoots(t.Guard, t.Root, nil, "")
 	if err != nil {
@@ -198,8 +248,10 @@ func (t *GrepTool) Execute(ctx context.Context, id string, args json.RawMessage,
 	}
 	gi := loadGitignore(root)
 
-	var matches []string
-	count := 0
+	var lines []string
+	var order []string
+	counts := map[string]int{}
+	total := 0
 	walkErr := filepath.WalkDir(start, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil // skip unreadable entries
@@ -223,8 +275,8 @@ func (t *GrepTool) Execute(ctx context.Context, id string, args json.RawMessage,
 		if d.IsDir() {
 			return nil
 		}
-		if a.Glob != "" {
-			if ok, _ := filepath.Match(a.Glob, d.Name()); !ok {
+		if include != "" {
+			if ok, _ := filepath.Match(include, d.Name()); !ok {
 				return nil
 			}
 		}
@@ -239,12 +291,19 @@ func (t *GrepTool) Execute(ctx context.Context, id string, args json.RawMessage,
 		for sc.Scan() {
 			lineNo++
 			line := sc.Text()
-			if re.MatchString(line) {
-				matches = append(matches, fmt.Sprintf("%s:%d:%s", rel, lineNo, line))
-				count++
-				if count >= searchMaxResults {
-					return filepath.SkipAll
-				}
+			if !re.MatchString(line) {
+				continue
+			}
+			total++
+			if _, seen := counts[rel]; !seen {
+				order = append(order, rel)
+			}
+			counts[rel]++
+			if mode == "content" {
+				lines = append(lines, fmt.Sprintf("%s:%d:%s", rel, lineNo, line))
+			}
+			if total >= headLimit {
+				return filepath.SkipAll
 			}
 		}
 		return nil
@@ -253,16 +312,34 @@ func (t *GrepTool) Execute(ctx context.Context, id string, args json.RawMessage,
 		return errorResult(fmt.Sprintf("grep: %v", walkErr)), nil
 	}
 
-	msg := fmt.Sprintf("%d match(es) for %q", len(matches), a.Pattern)
-	if len(matches) > 0 {
-		msg += "\n" + strings.Join(matches, "\n")
+	var msg string
+	switch mode {
+	case "filesWithMatches":
+		msg = fmt.Sprintf("%d file(s) matching %q", len(order), a.Pattern)
+		if len(order) > 0 {
+			msg += "\n" + strings.Join(order, "\n")
+		}
+	case "count":
+		msg = fmt.Sprintf("%d file(s) matching %q", len(order), a.Pattern)
+		if len(order) > 0 {
+			countLines := make([]string, 0, len(order))
+			for _, rel := range order {
+				countLines = append(countLines, fmt.Sprintf("%s:%d", rel, counts[rel]))
+			}
+			msg += "\n" + strings.Join(countLines, "\n")
+		}
+	default:
+		msg = fmt.Sprintf("%d match(es) for %q", total, a.Pattern)
+		if len(lines) > 0 {
+			msg += "\n" + strings.Join(lines, "\n")
+		}
 	}
-	if count >= searchMaxResults {
-		msg += fmt.Sprintf("\n[truncated at %d matches]", searchMaxResults)
+	if total >= headLimit {
+		msg += fmt.Sprintf("\n[truncated at %d matches]", headLimit)
 	}
 	return agentcore.AgentToolResult{
 		Content: agentcore.ContentList{agentcore.NewTextContent(msg)},
-		Details: map[string]any{"matches": len(matches)},
+		Details: map[string]any{"matches": total, "files": len(order)},
 	}, nil
 }
 
@@ -276,10 +353,15 @@ type FindTool struct {
 }
 
 type findToolArgs struct {
-	// Glob is the base-name glob to match (e.g. "*.go").
-	Glob string `json:"glob"`
+	// Pattern is the base-name glob to match (e.g. "*.go"). This is host-core's
+	// Glob parameter name.
+	Pattern string `json:"pattern"`
+	// Glob is kept as an alias of Pattern so existing CLI prompts keep working.
+	Glob string `json:"glob,omitempty"`
 	// Path optionally scopes the search to a subdirectory (relative to Root).
 	Path string `json:"path,omitempty"`
+	// Limit caps the number of returned paths (default and max: searchMaxResults).
+	Limit int `json:"limit,omitempty"`
 }
 
 func (t *FindTool) Name() string { return "find" }
@@ -293,10 +375,12 @@ func (t *FindTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "glob": {"type": "string", "description": "Base-name glob to match, e.g. *.go."},
-    "path": {"type": "string", "description": "Subdirectory to scope the search to (relative to the workspace root)."}
+    "pattern": {"type": "string", "description": "Base-name glob to match, e.g. *.go."},
+    "path": {"type": "string", "description": "Subdirectory to scope the search to (relative to the workspace root)."},
+    "limit": {"type": "integer", "description": "Maximum number of paths to return.", "minimum": 0},
+    "glob": {"type": "string", "description": "Deprecated alias of pattern."}
   },
-  "required": ["glob"],
+  "required": ["pattern"],
   "additionalProperties": false
 }`)
 }
@@ -306,8 +390,16 @@ func (t *FindTool) Execute(ctx context.Context, id string, args json.RawMessage,
 	if bad != nil {
 		return *bad, nil
 	}
-	if a.Glob == "" {
-		return errorResult("find: glob is required"), nil
+	pattern := strings.TrimSpace(a.Pattern)
+	if pattern == "" {
+		pattern = strings.TrimSpace(a.Glob)
+	}
+	if pattern == "" {
+		return errorResult("find: pattern is required"), nil
+	}
+	limit := a.Limit
+	if limit <= 0 || limit > searchMaxResults {
+		limit = searchMaxResults
 	}
 	root, err := guardOrRoots(t.Guard, t.Root, nil, "")
 	if err != nil {
@@ -345,9 +437,9 @@ func (t *FindTool) Execute(ctx context.Context, id string, args json.RawMessage,
 		if d.IsDir() {
 			return nil
 		}
-		if ok, _ := filepath.Match(a.Glob, d.Name()); ok {
+		if ok, _ := filepath.Match(pattern, d.Name()); ok {
 			found = append(found, rel)
-			if len(found) >= searchMaxResults {
+			if len(found) >= limit {
 				return filepath.SkipAll
 			}
 		}
@@ -358,7 +450,7 @@ func (t *FindTool) Execute(ctx context.Context, id string, args json.RawMessage,
 	}
 	sort.Strings(found)
 
-	msg := fmt.Sprintf("%d file(s) matching %q", len(found), a.Glob)
+	msg := fmt.Sprintf("%d file(s) matching %q", len(found), pattern)
 	if len(found) > 0 {
 		msg += "\n" + strings.Join(found, "\n")
 	}

@@ -1,12 +1,11 @@
 // This file implements declarative skills (US-028, #45): a skill is a markdown
 // file with a YAML frontmatter block (mirrors SKILL.md) that names a reusable
 // capability. Loading a skill parses its metadata (name, description, optional
-// tool allow-list and model) and its markdown body (the skill's system prompt),
-// then materializes it as a sub-agent tool — so invoking a skill runs its body
-// as the system prompt of a child agent loop, reusing the SubAgentTool
-// abstraction rather than introducing a second execution path. Each skill's
-// description is surfaced in the parent's capability list so the model can
-// choose to delegate to it.
+// tool allow-list and model) and its markdown body (the skill's instructions).
+// Skills are document-style, matching the desktop: the system prompt lists each
+// visible skill's name, description and file location, and the `Skill` tool (or
+// a direct read of that file) returns the body on demand. No child agent is
+// spawned per skill.
 package runtime
 
 import (
@@ -18,7 +17,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/smallnest/pigo/internal/agentcore"
 	"gopkg.in/yaml.v3"
 )
 
@@ -246,27 +244,6 @@ func LoadSkillsDir(dir string) ([]*Skill, error) {
 	return skills, errors.Join(errs...)
 }
 
-// SubAgentSpec turns a skill into a sub-agent spec: the skill body becomes the
-// child's system prompt, the description is surfaced to the model, and the tool
-// set is the provided tools filtered by AllowedTools (when set). newRunConfig
-// builds each child run's configuration; it receives the resolved tool set so
-// the caller can wire a matching registry.
-func (s *Skill) SubAgentSpec(tools []agentcore.AgentTool, newRunConfig func(tools []agentcore.AgentTool) RunConfig) SubAgentSpec {
-	resolved := filterToolsByName(tools, s.Frontmatter.AllowedTools)
-	return SubAgentSpec{
-		Name:         s.Frontmatter.Name,
-		Description:  s.Frontmatter.Description,
-		SystemPrompt: s.Body,
-		Tools:        resolved,
-		NewRunConfig: func() RunConfig { return newRunConfig(resolved) },
-	}
-}
-
-// SkillTool materializes a skill as an invocable sub-agent tool.
-func (s *Skill) SkillTool(tools []agentcore.AgentTool, newRunConfig func(tools []agentcore.AgentTool) RunConfig) *SubAgentTool {
-	return NewSubAgentTool(s.SubAgentSpec(tools, newRunConfig))
-}
-
 // SlashCommand exposes the skill as a "/name" slash command (mirrors Claude Code's
 // /skill-name invocation). Invoking it expands to the skill's instructions (its
 // markdown body) as the prompt, with any arguments appended, so the skill runs
@@ -313,7 +290,7 @@ func FormatSkillsForPrompt(skills []*Skill) string {
 	}
 	lines := []string{
 		"\n\nThe following skills provide specialized instructions for specific tasks.",
-		"Use the read tool to load a skill's file when the task matches its description.",
+		"Use the Skill tool (parameter `id`) to load a skill's instructions when the task matches its description; the location below is the source file when you need to read it directly.",
 		"When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.",
 		"",
 		"<available_skills>",
@@ -352,23 +329,4 @@ func escapeXML(s string) string {
 		"'", "&apos;",
 	)
 	return r.Replace(s)
-}
-
-// filterToolsByName keeps only tools whose Name is in allow. An empty allow
-// list means "no restriction" and returns the input unchanged.
-func filterToolsByName(tools []agentcore.AgentTool, allow []string) []agentcore.AgentTool {
-	if len(allow) == 0 {
-		return tools
-	}
-	set := make(map[string]bool, len(allow))
-	for _, n := range allow {
-		set[n] = true
-	}
-	out := make([]agentcore.AgentTool, 0, len(tools))
-	for _, t := range tools {
-		if set[t.Name()] {
-			out = append(out, t)
-		}
-	}
-	return out
 }

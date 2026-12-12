@@ -219,6 +219,21 @@ func SetupEnv(model, baseURL, protocol, providerName, apiKey string, noTools, no
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pigo: skills: %v\n", err)
 	}
+	// Expose the discovered skills through the `Skill` tool, matching the
+	// desktop contract: the model asks for a skill id and gets its body as
+	// tool output instead of spawning a child agent per skill.
+	if len(skills) > 0 {
+		docs := make([]agenttool.SkillDoc, 0, len(skills))
+		for _, s := range skills {
+			docs = append(docs, agenttool.SkillDoc{
+				Name:        s.Frontmatter.Name,
+				Description: s.Frontmatter.Description,
+				Body:        s.Body,
+				Path:        s.Path,
+			})
+		}
+		tools = append(tools, &agenttool.SkillTool{Skills: docs})
+	}
 	// The model can only load a skill's body when the read tool is present, so
 	// advertise skills in the prompt only then (mirrors pi's selectedTools check).
 	sysPrompt, err := runtime.BuildSystemPrompt(runtime.PromptConfig{
